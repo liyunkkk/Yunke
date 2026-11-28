@@ -47,8 +47,9 @@ internal fun WorkProcessCardSlice(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val surface = MiuixTheme.colorScheme.surface
-    val border = MiuixTheme.colorScheme.outline.copy(alpha = 0.50f)
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val surface = tinted?.cardBg ?: MiuixTheme.colorScheme.surface
+    val border = (tinted?.outline ?: MiuixTheme.colorScheme.outline).copy(alpha = if (tinted != null) 0.80f else 0.50f)
     val squircle = isSquircleEnabled()
     Box(
         modifier = modifier

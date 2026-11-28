@@ -703,7 +703,9 @@ private fun UserMessageBubble(
         val isDarkBubble = com.itos.coui.theme.LocalCouiDarkTheme.current ?: CouiTheme.isDark
         val bubblePrimary = MiuixTheme.colorScheme.primary
         val hasCustomAccent = LocalAppearanceSettings.current.accentColor != io.github.mangi.eta.data.model.AppearanceAccentColor.SYSTEM
+        val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
         val bubbleFillColor = when {
+            tinted != null -> tinted.bubbleBg
             isCouiBubble -> androidx.compose.ui.graphics.lerp(
                 if (isDarkBubble) Color(0xFF1E2024) else Color.White,
                 bubblePrimary,

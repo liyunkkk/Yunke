@@ -754,6 +754,7 @@ internal fun AgentChatScaffold(
         },
     ) { innerPadding ->
         val bottomPadding = innerPadding.calculateBottomPadding()
+        val topBarInset = io.github.mangi.eta.ui.app.LocalChatHomeTopBarInset.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -773,7 +774,7 @@ internal fun AgentChatScaffold(
                 onSuggestionClick = onSuggestionClick,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = bottomPadding),
+                    .padding(top = topBarInset, bottom = bottomPadding),
             )
         } else {
             AgentConversationMessages(
@@ -784,6 +785,7 @@ internal fun AgentChatScaffold(
                 isPaused = isPaused,
                 isCompressingContext = isCompressingContext,
                 isWaitingForCompression = isWaitingForCompression,
+                topInset = topBarInset,
                 bottomInset = bottomPadding,
                 keepBottomAnchored = keepBottomAnchored,
                 onBottomAnchorChanged = onBottomAnchorChanged,
@@ -823,7 +825,7 @@ internal fun AgentChatScaffold(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(vertical = 8.dp)
+                    .padding(top = topBarInset + 8.dp, bottom = 8.dp)
                     .padding(end = 2.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -869,6 +871,7 @@ internal fun AgentConversationMessages(
     isPaused: Boolean = false,
     isCompressingContext: Boolean = false,
     isWaitingForCompression: Boolean = false,
+    topInset: Dp = 0.dp,
     bottomInset: Dp,
     keepBottomAnchored: Boolean,
     onBottomAnchorChanged: (Boolean) -> Unit,
@@ -1844,9 +1847,10 @@ internal fun AgentConversationMessages(
                 // Navigation already emits one explicit click/long-press haptic.
                 .then(if (messageNavigationJob == null) Modifier.scrollEndHaptic() else Modifier)
                 .overScrollVertical(),
+            // 顶部留出顶栏高度 + 14dp，静止不遮挡首条消息，滚动时内容自然滑入顶栏模糊层后方；
             // 最后一条静止时停在输入框上方 14dp；手动滑动时内容可以滚到输入框后面。
             contentPadding = PaddingValues(
-                top = 14.dp + with(LocalDensity.current) { heldLeadingGapPx.toDp() },
+                top = topInset + 14.dp + with(LocalDensity.current) { heldLeadingGapPx.toDp() },
                 bottom = ConversationComposerGap + bottomInset,
             ),
             overscrollEffect = null,

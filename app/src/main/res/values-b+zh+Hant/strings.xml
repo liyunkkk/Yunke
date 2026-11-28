@@ -254,6 +254,16 @@
   <string name="appearance_accent_yellow">黃色</string>
   <string name="appearance_accent_green">綠色</string>
   <string name="appearance_accent_teal">青色</string>
+  <string name="appearance_accent_mist">霧藍</string>
+  <string name="appearance_accent_daiqing">黛青</string>
+  <string name="appearance_accent_dusk">暮紫</string>
+  <string name="appearance_accent_turquoise">松石</string>
+  <string name="appearance_accent_amber">琥珀</string>
+  <string name="appearance_accent_graphite">石墨</string>
+  <string name="appearance_accent_custom">自訂</string>
+  <string name="appearance_tinted_background">全域背景跟隨主題色</string>
+  <string name="appearance_tinted_background_summary">開啟後，聊天背景、卡片、側欄與頂欄底色隨所選主題色微染；關閉保持預設底色</string>
+  <string name="appearance_custom_hue">自訂色相</string>
   <string name="appearance_pure_black">純黑背景</string>
   <string name="appearance_pure_black_summary">深色模式下使用純黑背景</string>
   <string name="appearance_blur">模糊效果</string>

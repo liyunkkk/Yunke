@@ -2,16 +2,20 @@ package io.github.mangi.eta.ui.app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import io.github.mangi.eta.ui.icons.MenuLines
 import androidx.compose.material.icons.rounded.MoreVert
@@ -28,21 +32,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.theme.LocalCouiDarkTheme
 import io.github.mangi.eta.data.model.AppearanceUiStyle
 import io.github.mangi.eta.ui.components.coui.CouiBackButton
 import io.github.mangi.eta.ui.components.coui.CouiFastLargeTopAppBar
 import io.github.mangi.eta.ui.components.coui.CouiFastScaffold
 import io.github.mangi.eta.ui.components.coui.CouiFastTopAppBar
 import io.github.mangi.eta.ui.components.coui.CouiTopAppBarIconButton
+import io.github.mangi.eta.ui.components.coui.computeCenteredTopBarTitleMaxWidth
+import io.github.mangi.eta.ui.components.coui.computeCenteredTopBarTitleX
 import io.github.mangi.eta.ui.components.coui.rememberCouiFastCollapsingState
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import androidx.lifecycle.Lifecycle
@@ -55,6 +67,7 @@ import io.github.mangi.eta.ui.pages.providers.ProviderBalanceIndicator
 import io.github.mangi.eta.ui.pages.providers.activityLifecycleOwnerOrNull
 import io.github.mangi.eta.ui.pages.providers.hasBalanceIndicatorContent
 import io.github.mangi.eta.ui.components.AdaptiveTopAppBar
+import io.github.mangi.eta.ui.components.ChatHomeTopBarBackdrop
 import io.github.mangi.eta.ui.components.ConversationSidePaneScaffold
 import io.github.mangi.eta.ui.components.MiuixBackButton
 import io.github.mangi.eta.ui.components.TopBarBackdrop
@@ -71,7 +84,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Agent App 统一壳层。
@@ -181,7 +194,10 @@ internal fun AgentAppShell(
             val balanceStates by ProviderBalanceStore.states.collectAsState()
             val selectedBalanceState = selectedProviderId?.let(balanceStates::get)
             val routeTitle = titleForRoute(currentRoute, currentConversationTitle)
-            val containerColor = if (isHome) CouiTheme.colorScheme.surface else couiPageColors.background
+            val tintedPalette = LocalTintedSurfacePalette.current
+            val containerColor = tintedPalette?.pageBg
+                ?: if (isHome) CouiTheme.colorScheme.surface else couiPageColors.background
+            val homeBackdrop = if (isHome) rememberTopBarBackdrop(containerColor) else null
             CouiFastScaffold(
                 modifier = Modifier
                     .fillMaxSize()
@@ -241,7 +257,25 @@ internal fun AgentAppShell(
                                 )
                             }
                         }
-                        if (useCompact) {
+                        if (isHome && useCompact) {
+                            // 聊天首页：标题水平居中 + 顶部渐进毛玻璃模糊（滚过顶栏的消息自然柔化透色）。
+                            ChatHomeTopBarBackdrop(
+                                backdrop = homeBackdrop,
+                                surfaceColor = containerColor,
+                                isDark = couiDark,
+                            ) {
+                                CouiFastTopAppBar(
+                                    title = routeTitle,
+                                    navigationIcon = navIcon,
+                                    actions = barActions,
+                                    dark = couiDark,
+                                    titleColor = couiPageColors.title,
+                                    backgroundColor = Color.Transparent,
+                                    centerTitle = true,
+                                    drawDefaultScrim = false,
+                                )
+                            }
+                        } else if (useCompact) {
                             CouiFastTopAppBar(
                                 title = routeTitle,
                                 navigationIcon = navIcon,
@@ -264,11 +298,13 @@ internal fun AgentAppShell(
                     }
                 },
             ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize().captureForTopBar(homeBackdrop)) {
                     content(innerPadding)
                 }
             }
         } else {
+            val isHomeRoute = currentRoute is AppRoute.Home
+            val isDarkTheme = LocalCouiDarkTheme.current ?: false
             Scaffold(
                 // Own render node: drawer offset and scrim redraws must not re-record the page.
                 modifier = Modifier.fillMaxSize().graphicsLayer {},
@@ -277,11 +313,11 @@ internal fun AgentAppShell(
                 ),
                 topBar = {
                     if (currentRoute !is AppRoute.Settings) {
-                        TopBarBackdrop(backdrop) {
+                        val topBarContent: @Composable () -> Unit = {
                             AgentTopBar(
                                 route = currentRoute,
                                 scrollBehavior = scrollBehavior,
-                                color = topBarColor,
+                                color = if (isHomeRoute) Color.Transparent else topBarColor,
                                 onBack = onBack,
                                 onOpenConversationPane = onOpenConversationPane,
                                 onNewConversation = onNewConversation,
@@ -299,6 +335,16 @@ internal fun AgentAppShell(
                                 subAgentStatuses = subAgentStatuses,
                                 selectedProviderId = selectedProviderId,
                             )
+                        }
+                        if (isHomeRoute) {
+                            ChatHomeTopBarBackdrop(
+                                backdrop = backdrop,
+                                surfaceColor = MiuixTheme.colorScheme.surface,
+                                isDark = isDarkTheme,
+                                content = topBarContent,
+                            )
+                        } else {
+                            TopBarBackdrop(backdrop, content = topBarContent)
                         }
                     }
                 },
@@ -442,11 +488,9 @@ private fun AgentTopBar(
     }
 
     if (isHome) {
-        // 首页聊天舞台保持紧凑；二级内容页统一使用可折叠大标题。
-        SmallTopAppBar(
+        // 首页聊天舞台：对话名称严格水平居中，左右对称避让按钮。
+        MiuixCenteredHomeTopBar(
             title = titleForRoute(route, currentConversationTitle),
-            color = color,
-            scrollBehavior = scrollBehavior,
             navigationIcon = navigationIcon,
             actions = actions,
         )
@@ -458,6 +502,68 @@ private fun AgentTopBar(
             navigationIcon = navigationIcon,
             actions = actions,
         )
+    }
+}
+
+@Composable
+private fun MiuixCenteredHomeTopBar(
+    title: String,
+    navigationIcon: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val titleStyle = MiuixTheme.textStyles.title4.copy(
+        color = MiuixTheme.colorScheme.onSurface,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            ),
+        content = {
+            Box(contentAlignment = Alignment.Center) { navigationIcon() }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions,
+            )
+            Box(Modifier.semantics { heading() }) {
+                BasicText(
+                    text = title,
+                    style = titleStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+    ) { nodes, constraints ->
+        val width = constraints.maxWidth
+        val height = 56.dp.roundToPx()
+        val padding = 12.dp.roundToPx().coerceAtMost(width / 2)
+        val gap = 8.dp.roundToPx()
+        val slotWidth = (width - 2 * padding).coerceAtLeast(0)
+        val navigation = nodes[0].measure(Constraints(maxWidth = slotWidth, maxHeight = height))
+        val action = nodes[1].measure(Constraints(maxWidth = (slotWidth - navigation.width).coerceAtLeast(0), maxHeight = height))
+        val startInset = padding + navigation.width + if (navigation.width > 0) gap else 0
+        val endInset = padding + action.width + if (action.width > 0) gap else 0
+        val titleMaxWidth = computeCenteredTopBarTitleMaxWidth(
+            totalWidth = width,
+            startInset = startInset,
+            endInset = endInset,
+        )
+        val titleNode = nodes[2].measure(Constraints(maxWidth = titleMaxWidth, maxHeight = height))
+        val titleX = computeCenteredTopBarTitleX(
+            totalWidth = width,
+            startInset = startInset,
+            endInset = endInset,
+            measuredTitleWidth = titleNode.width,
+        )
+        layout(width, height) {
+            navigation.placeRelative(padding, (height - navigation.height) / 2, zIndex = 1f)
+            action.placeRelative(width - padding - action.width, (height - action.height) / 2, zIndex = 1f)
+            titleNode.placeRelative(titleX, (height - titleNode.height) / 2)
+        }
     }
 }
 

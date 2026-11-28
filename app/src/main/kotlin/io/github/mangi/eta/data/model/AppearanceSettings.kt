@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 const val MIN_INTERFACE_SCALE = 0.7f
 const val MAX_INTERFACE_SCALE = 1.3f
 const val DEFAULT_INTERFACE_SCALE = 1f
+const val DEFAULT_CUSTOM_ACCENT_HUE = 215f
 
 @Serializable
 data class AppearanceSettings(
@@ -13,6 +14,10 @@ data class AppearanceSettings(
     val monetEnabled: Boolean = false,
     val paletteStyle: AppearancePaletteStyle = AppearancePaletteStyle.NEUTRAL,
     val accentColor: AppearanceAccentColor = AppearanceAccentColor.SYSTEM,
+    /** 全局背景跟随主题色：默认关闭，保持当前纯白/中性深灰默认底色；开启后按所选主题色派生协调微染底色。 */
+    val tintedBackgroundEnabled: Boolean = false,
+    /** 自定义主题色相（0f..360f），在 [AppearanceAccentColor.CUSTOM] 时生效。 */
+    val customAccentHue: Float = DEFAULT_CUSTOM_ACCENT_HUE,
     val pureBlackEnabled: Boolean = false,
     val blurEnabled: Boolean = true,
     val progressiveBlurEnabled: Boolean = true,
@@ -33,6 +38,7 @@ data class AppearanceSettings(
 ) {
     fun normalized(): AppearanceSettings = copy(
         interfaceScale = normalizeInterfaceScale(interfaceScale),
+        customAccentHue = normalizeCustomAccentHue(customAccentHue),
     )
 }
 
@@ -95,7 +101,14 @@ enum class AppearanceAccentColor(val persistedValue: String) {
     ORANGE("orange"),
     YELLOW("yellow"),
     GREEN("green"),
-    TEAL("teal");
+    TEAL("teal"),
+    MIST("mist"),
+    DAIQING("daiqing"),
+    DUSK("dusk"),
+    TURQUOISE("turquoise"),
+    AMBER("amber"),
+    GRAPHITE("graphite"),
+    CUSTOM("custom");
 
     companion object {
         fun fromPersistedValue(value: String?): AppearanceAccentColor =
@@ -157,4 +170,12 @@ fun normalizeInterfaceScale(value: Float): Float =
         value.coerceIn(MIN_INTERFACE_SCALE, MAX_INTERFACE_SCALE)
     } else {
         DEFAULT_INTERFACE_SCALE
+    }
+
+fun normalizeCustomAccentHue(value: Float): Float =
+    if (value.isFinite()) {
+        val mod = value % 360f
+        if (mod < 0f) mod + 360f else mod
+    } else {
+        DEFAULT_CUSTOM_ACCENT_HUE
     }

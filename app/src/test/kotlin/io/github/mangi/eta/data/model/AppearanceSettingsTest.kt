@@ -13,6 +13,8 @@ class AppearanceSettingsTest {
         assertEquals(AppearanceThemeMode.LIGHT, settings.themeMode)
         assertEquals(AppearancePaletteStyle.NEUTRAL, settings.paletteStyle)
         assertEquals(AppearanceAccentColor.SYSTEM, settings.accentColor)
+        assertFalse(settings.tintedBackgroundEnabled)
+        assertEquals(DEFAULT_CUSTOM_ACCENT_HUE, settings.customAccentHue)
         assertFalse(settings.monetEnabled)
         assertTrue(settings.blurEnabled)
         assertEquals(AppearanceTopBarBlurStyle.GAUSSIAN, settings.topBarBlurStyle)

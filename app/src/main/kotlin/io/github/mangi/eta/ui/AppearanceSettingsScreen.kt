@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.itos.coui.theme.CouiPresets
 import com.itos.coui.theme.CouiTheme
 import io.github.mangi.eta.ui.app.AppIconManager
+import io.github.mangi.eta.ui.app.customHueToSeedColor
 import io.github.mangi.eta.ui.app.seedColor
 import io.github.mangi.eta.ui.haptics.TouchHaptics
 import androidx.compose.foundation.text.KeyboardOptions
@@ -179,6 +181,13 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
         stringResource(R.string.appearance_accent_yellow),
         stringResource(R.string.appearance_accent_green),
         stringResource(R.string.appearance_accent_teal),
+        stringResource(R.string.appearance_accent_mist),
+        stringResource(R.string.appearance_accent_daiqing),
+        stringResource(R.string.appearance_accent_dusk),
+        stringResource(R.string.appearance_accent_turquoise),
+        stringResource(R.string.appearance_accent_amber),
+        stringResource(R.string.appearance_accent_graphite),
+        stringResource(R.string.appearance_accent_custom),
     )
     val foldLevels = AnswerFoldLevel.entries
     val foldLabels = listOf(
@@ -273,31 +282,55 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     },
                 )
                 AnimatedVisibility(
+                    visible = appearance.accentColor == AppearanceAccentColor.CUSTOM,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                ) {
+                    CustomAccentHueRow(
+                        hue = appearance.customAccentHue,
+                        onCommitHue = { hue ->
+                            update { current -> current.copy(customAccentHue = hue) }
+                        },
+                    )
+                }
+                SwitchPreference(
+                    title = stringResource(R.string.appearance_tinted_background),
+                    summary = stringResource(R.string.appearance_tinted_background_summary),
+                    checked = appearance.tintedBackgroundEnabled,
+                    onCheckedChange = { enabled ->
+                        update { current -> current.copy(tintedBackgroundEnabled = enabled) }
+                    },
+                )
+                AnimatedVisibility(
                     visible = appearance.monetEnabled,
                     enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
                 ) {
-                Column {
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.appearance_palette_style),
-                    summary = paletteLabels[appearance.paletteStyle.ordinal],
-                    items = paletteLabels,
-                    selectedIndex = appearance.paletteStyle.ordinal,
-                    onSelectedIndexChange = { index ->
-                        paletteStyles.getOrNull(index)?.let { style ->
-                            update { current -> current.copy(paletteStyle = style) }
-                        }
-                    },
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.appearance_pure_black),
-                    summary = stringResource(R.string.appearance_pure_black_summary),
-                    checked = appearance.pureBlackEnabled,
-                    onCheckedChange = { enabled ->
-                        update { current -> current.copy(pureBlackEnabled = enabled) }
-                    },
-                )
+                    OverlayDropdownPreference(
+                        title = stringResource(R.string.appearance_palette_style),
+                        summary = paletteLabels[appearance.paletteStyle.ordinal],
+                        items = paletteLabels,
+                        selectedIndex = appearance.paletteStyle.ordinal,
+                        onSelectedIndexChange = { index ->
+                            paletteStyles.getOrNull(index)?.let { style ->
+                                update { current -> current.copy(paletteStyle = style) }
+                            }
+                        },
+                    )
                 }
+                AnimatedVisibility(
+                    visible = appearance.monetEnabled || appearance.tintedBackgroundEnabled,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                ) {
+                    SwitchPreference(
+                        title = stringResource(R.string.appearance_pure_black),
+                        summary = stringResource(R.string.appearance_pure_black_summary),
+                        checked = appearance.pureBlackEnabled,
+                        onCheckedChange = { enabled ->
+                            update { current -> current.copy(pureBlackEnabled = enabled) }
+                        },
+                    )
                 }
                 AppIconPickerPreference(
                     selected = appearance.appIcon,
@@ -563,10 +596,30 @@ private fun CouiAppearanceSettingsContent(
                 selected = appearance.accentColor,
                 accentColors = accentColors,
                 accentLabels = accentLabels,
+                customHue = appearance.customAccentHue,
                 onSelect = { accent ->
                     onUpdate { it.copy(accentColor = accent) }
                 },
+                onCommitCustomHue = { hue ->
+                    onUpdate { it.copy(customAccentHue = hue) }
+                },
             )
+            Divider()
+            CouiSwitchPreference(
+                title = stringResource(R.string.appearance_tinted_background),
+                summary = stringResource(R.string.appearance_tinted_background_summary),
+                checked = appearance.tintedBackgroundEnabled,
+                onCheckedChange = { enabled -> onUpdate { it.copy(tintedBackgroundEnabled = enabled) } },
+            )
+            if (appearance.tintedBackgroundEnabled) {
+                Divider()
+                CouiSwitchPreference(
+                    title = stringResource(R.string.appearance_pure_black),
+                    summary = stringResource(R.string.appearance_pure_black_summary),
+                    checked = appearance.pureBlackEnabled,
+                    onCheckedChange = { enabled -> onUpdate { it.copy(pureBlackEnabled = enabled) } },
+                )
+            }
             Divider()
             AppIconPickerPreference(
                 selected = appearance.appIcon,
@@ -577,7 +630,17 @@ private fun CouiAppearanceSettingsContent(
             )
         }
 
+        val blurSupported = isRuntimeShaderSupported()
         Group(title = stringResource(R.string.appearance_group_interface)) {
+            if (blurSupported) {
+                CouiSwitchPreference(
+                    title = stringResource(R.string.appearance_blur),
+                    summary = stringResource(R.string.appearance_blur_summary),
+                    checked = appearance.blurEnabled,
+                    onCheckedChange = { enabled -> onUpdate { it.copy(blurEnabled = enabled) } },
+                )
+                Divider()
+            }
             CouiSwitchPreference(
                 title = stringResource(R.string.appearance_message_timestamps),
                 summary = stringResource(R.string.appearance_message_timestamps_summary),
@@ -765,14 +828,16 @@ private fun CouiAccentColorPreference(
     selected: AppearanceAccentColor,
     accentColors: List<AppearanceAccentColor>,
     accentLabels: List<String>,
+    customHue: Float,
     onSelect: (AppearanceAccentColor) -> Unit,
+    onCommitCustomHue: (Float) -> Unit,
 ) {
     val view = LocalView.current
     val dark = CouiTheme.isDark
-    val selectedLabel = if (selected == AppearanceAccentColor.SYSTEM) {
-        "默认"
-    } else {
-        accentLabels.getOrElse(selected.ordinal) { "" }
+    val selectedLabel = when (selected) {
+        AppearanceAccentColor.SYSTEM -> "默认"
+        AppearanceAccentColor.CUSTOM -> "${accentLabels.getOrElse(selected.ordinal) { "自定义" }} (${customHue.roundToInt()}°)"
+        else -> accentLabels.getOrElse(selected.ordinal) { "" }
     }
     Column(
         modifier = Modifier
@@ -805,10 +870,10 @@ private fun CouiAccentColorPreference(
         ) {
             accentColors.forEach { accent ->
                 val isSelected = accent == selected
-                val swatchColor = if (accent == AppearanceAccentColor.SYSTEM) {
-                    if (dark) CouiPresets.Dark.accent else CouiPresets.Light.accent
-                } else {
-                    accent.seedColor()
+                val swatchColor = when (accent) {
+                    AppearanceAccentColor.SYSTEM -> if (dark) CouiPresets.Dark.accent else CouiPresets.Light.accent
+                    AppearanceAccentColor.CUSTOM -> customHueToSeedColor(customHue)
+                    else -> accent.seedColor()
                 }
                 val checkTint = if (swatchColor.luminance() > 0.55f) Color(0xE6000000) else Color.White
                 Box(
@@ -829,11 +894,29 @@ private fun CouiAccentColorPreference(
                         .padding(3.dp),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val fillModifier = if (accent == AppearanceAccentColor.CUSTOM && !isSelected) {
+                        Modifier.background(
+                            Brush.sweepGradient(
+                                listOf(
+                                    Color(0xFFD94646),
+                                    Color(0xFFD98C2B),
+                                    Color(0xFF34995A),
+                                    Color(0xFF248A94),
+                                    Color(0xFF3B76CC),
+                                    Color(0xFF7054B8),
+                                    Color(0xFFC4458C),
+                                    Color(0xFFD94646),
+                                ),
+                            ),
+                        )
+                    } else {
+                        Modifier.background(swatchColor)
+                    }
                     Box(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(swatchColor)
+                            .then(fillModifier)
                             .border(
                                 width = 0.5.dp,
                                 color = if (dark) Color(0x33FFFFFF) else Color(0x1F000000),
@@ -853,6 +936,89 @@ private fun CouiAccentColorPreference(
                 }
             }
         }
+        AnimatedVisibility(
+            visible = selected == AppearanceAccentColor.CUSTOM,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            CustomAccentHueRow(
+                hue = customHue,
+                onCommitHue = onCommitCustomHue,
+                horizontalPadding = 0.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomAccentHueRow(
+    hue: Float,
+    onCommitHue: (Float) -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
+) {
+    var draftHue by remember(hue) { mutableFloatStateOf(hue.coerceIn(0f, 359f)) }
+    val previewColor = customHueToSeedColor(draftHue)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.appearance_custom_hue),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(previewColor),
+                )
+                Text(
+                    text = "${draftHue.roundToInt()}°",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFFD94646),
+                            Color(0xFFD98C2B),
+                            Color(0xFFB3A424),
+                            Color(0xFF34995A),
+                            Color(0xFF248A94),
+                            Color(0xFF3B76CC),
+                            Color(0xFF7054B8),
+                            Color(0xFFC4458C),
+                            Color(0xFFD94646),
+                        ),
+                    ),
+                ),
+        )
+        Slider(
+            value = draftHue,
+            onValueChange = { draftHue = it },
+            valueRange = 0f..359f,
+            onValueChangeFinished = { onCommitHue(draftHue) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

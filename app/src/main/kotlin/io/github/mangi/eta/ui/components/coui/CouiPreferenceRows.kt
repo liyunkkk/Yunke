@@ -596,6 +596,7 @@ internal fun CouiGroupItem(
     content: @Composable () -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
+    val cardBg = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current?.cardBg ?: colors.card
     val shape = when {
         isFirst && isLast -> CouiPageDefaults.shape
         isFirst -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -608,7 +609,7 @@ internal fun CouiGroupItem(
             .padding(horizontal = CouiPageDefaults.horizontalMargin)
             .padding(bottom = if (isLast) CouiPageDefaults.groupSpacing else 0.dp)
             .clip(shape)
-            .background(colors.card),
+            .background(cardBg),
     ) {
         content()
         if (!isLast) {

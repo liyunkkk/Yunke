@@ -515,6 +515,10 @@ internal fun AgentChatInputBar(
                             }
                             isCoui -> {
                                 val shadowTint = Color.Black.copy(alpha = if (couiDark) 0.28f else 0.10f)
+                                val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+                                val inputFill = tinted?.cardBg ?: if (couiDark) Color(0xFF1E2024) else Color.White
+                                val inputBorder = tinted?.outline?.copy(alpha = if (couiDark) 0.70f else 0.85f)
+                                    ?: if (couiDark) Color(0x22FFFFFF) else Color(0x12000000)
                                 Modifier
                                     .shadow(
                                         elevation = if (couiDark) 4.dp else 2.5.dp,
@@ -525,12 +529,12 @@ internal fun AgentChatInputBar(
                                     )
                                     .clip(couiInputShape)
                                     .background(
-                                        if (couiDark) Color(0xFF1E2024) else Color.White,
+                                        inputFill,
                                         couiInputShape,
                                     )
                                     .border(
                                         width = 0.5.dp,
-                                        color = if (couiDark) Color(0x22FFFFFF) else Color(0x12000000),
+                                        color = inputBorder,
                                         shape = couiInputShape,
                                     )
                             }

@@ -17,6 +17,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -566,14 +568,32 @@ internal fun AgentAppRoot(
             onOpenSettings = { pushFromDrawer(AppRoute.Settings) },
             onOpenModelProviders = { pushFromDrawer(AppRoute.ModelProviders) },
         ) { padding ->
+            val layoutDirection = LocalLayoutDirection.current
+            val isHomeRoute = route is AppRoute.Home
+            val homeTopInset = if (isHomeRoute) padding.calculateTopPadding() else 0.dp
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .then(
+                        if (isHomeRoute) {
+                            // 聊天首页保留顶部延伸区，让消息滚进顶栏后方呈现渐进毛玻璃模糊；
+                            // 顶栏高度经 LocalChatHomeTopBarInset 下发给列表 contentPadding.top。
+                            Modifier.padding(
+                                start = padding.calculateStartPadding(layoutDirection),
+                                end = padding.calculateEndPadding(layoutDirection),
+                                bottom = padding.calculateBottomPadding(),
+                            )
+                        } else {
+                            Modifier.padding(padding)
+                        },
+                    ),
             ) {
-                CompositionLocalProvider(LocalStreamingMarkdownStates provides streamingMarkdownCache.forConversation(
-                    agentState.conversationPaneState.selectedConversationId ?: "new-conversation"
-                )) {
+                CompositionLocalProvider(
+                    LocalChatHomeTopBarInset provides homeTopInset,
+                    LocalStreamingMarkdownStates provides streamingMarkdownCache.forConversation(
+                        agentState.conversationPaneState.selectedConversationId ?: "new-conversation",
+                    ),
+                ) {
                     content()
                 }
             }
