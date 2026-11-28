@@ -1226,8 +1226,7 @@ private fun ConversationTextRow(
             MiuixTheme.colorScheme.primary,
             if (couiDark) 0.22f else 0.11f,
         )
-    } else {
-        MiuixTheme.colorScheme.primaryContainer
+        else -> MiuixTheme.colorScheme.primaryContainer
     }
     val selectedBorder = if (selected && isCoui) {
         MiuixTheme.colorScheme.primary.copy(alpha = if (couiDark) 0.24f else 0.16f)
