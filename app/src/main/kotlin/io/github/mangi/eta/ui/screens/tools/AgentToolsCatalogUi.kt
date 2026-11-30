@@ -27,7 +27,7 @@ internal object AgentToolsCatalogUi {
         val extra = registered.filterKeys { it !in seen }.values.toList()
         val fileNames = io.github.mangi.eta.agent.model.AgentFileToolCatalog.names
         val partitions = extra.groupBy { when (it.id) {
-            in fileNames -> "terminal"
+            in fileNames, "present_files" -> "terminal"
             "web_search", "fetch_url" -> "web"
             "generate_image" -> "file_vision"
             else -> "registered"
