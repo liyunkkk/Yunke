@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.deliverable.PresentFilesActivityPayload
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import java.net.URI
@@ -47,6 +49,7 @@ internal class AgentTraceFormatter(
             "open_system_panel" -> "打开系统面板"
             "read_image" -> "查看图片或视频"
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
+            PresentFilesToolCatalog.TOOL_NAME -> "交付文件"
             "delegate_task" -> "委派子代理任务"
             "manage_agent_workspace" -> "管理任务工作区"
             "get_task_result" -> "查询子代理结果"
@@ -79,6 +82,8 @@ internal class AgentTraceFormatter(
     fun displayCommand(toolCall: AgentModelClient.ToolCall): String? =
         if (toolCall.name == ImageGenToolCatalog.TOOL_NAME) {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name == PresentFilesToolCatalog.TOOL_NAME) {
+            PresentFilesActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name == "terminal" || toolCall.name == "run_command") {
             runCatching {
                 JSONObject(toolCall.argumentsJson)
@@ -296,6 +301,10 @@ internal class AgentTraceFormatter(
             ImageGenToolCatalog.TOOL_NAME -> {
                 val count = json?.optInt("count", 0) ?: 0
                 if (count > 0) "已生成 $count 张图片" else "图片生成完成"
+            }
+            PresentFilesToolCatalog.TOOL_NAME -> {
+                val count = json?.optInt("count", 0) ?: 0
+                if (count > 0) "已交付 $count 个文件" else "文件交付完成"
             }
             "memory_get", "memory_write" ->
                 json?.let { summarizeMemoryResult(toolName, it) } ?: "完成"

@@ -161,6 +161,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.haptics.TouchHaptics
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
@@ -495,15 +496,18 @@ internal fun ChatMessageItem(
             onToggle = onThinkingToggle,
         )
         is RunTraceMessageUi -> RunTraceRow(message = message, onClick = actions.onRunTraceClick, modifier = modifier)
-        is ToolActivityMessageUi -> if (message.toolName == ImageGenToolCatalog.TOOL_NAME) {
-            GeneratedImageMessageCard(
+        is ToolActivityMessageUi -> when (message.toolName) {
+            ImageGenToolCatalog.TOOL_NAME -> GeneratedImageMessageCard(
                 message = message,
                 assistantOverlay = compact,
                 onEditImage = actions.onEditGeneratedImage.takeIf { messageActionsEnabled },
                 modifier = modifier,
             )
-        } else {
-            ToolActivityInline(
+            PresentFilesToolCatalog.TOOL_NAME -> PresentedFilesMessageCard(
+                message = message,
+                modifier = modifier,
+            )
+            else -> ToolActivityInline(
                 message = message,
                 onOpenBrowser = actions.onOpenBrowser,
                 showBrowserShortcut = showBrowserShortcut,

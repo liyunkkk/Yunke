@@ -407,6 +407,26 @@ internal fun AgentChatBody(
     var tickRailVisibleReported by remember { mutableStateOf(false) }
     var tickRailScrubbing by remember { mutableStateOf(false) }
     val tickRailVisible = tickRailScrubbing || tickRailVisibleReported
+    // 方案 1A「动显静收」：离开底部滚动时展开胶囊，停滚 1.5s 后自动收折为 5dp 贴边拉耳（0 遮挡正文、0 离屏模糊开销）。
+    var tickRailExpanded by remember { mutableStateOf(false) }
+    var tickRailWakeNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tickRailVisible, tickRailScrubbing, scrollState.isScrollInProgress, tickRailWakeNonce) {
+        if (!tickRailVisible) {
+            tickRailExpanded = false
+            return@LaunchedEffect
+        }
+        if (tickRailScrubbing || scrollState.isScrollInProgress) {
+            tickRailExpanded = true
+            return@LaunchedEffect
+        }
+        val wasWoken = tickRailWakeNonce > 0 && tickRailExpanded
+        delay(if (wasWoken) TICK_RAIL_WAKE_HOLD_MS else TICK_RAIL_AUTO_DOCK_DELAY_MS)
+        tickRailExpanded = false
+    }
+    val wakeTickRail: () -> Unit = {
+        tickRailExpanded = true
+        tickRailWakeNonce += 1
+    }
     val jumpToTurnTick: (TurnTick) -> Unit = { tick ->
         // 末轮即“回到底部”，由消费端走 snapListToBottom；其余轮走行下标跳转。
         keepBottomAnchored = tick == turnTicks.lastOrNull()
@@ -428,11 +448,13 @@ internal fun AgentChatBody(
                 ticks = turnTicks,
                 currentTurn = visibleTurn,
                 visible = tickRailVisible,
+                docked = !tickRailExpanded,
                 isStreaming = uiStreaming,
                 backdrop = railBackdrop,
                 onTap = jumpToTurnTick,
                 onScrubStart = {
                     tickRailScrubbing = true
+                    tickRailExpanded = true
                     keepBottomAnchored = false
                 },
                 onScrubTick = { tick -> tickScrubMessageId = tick.firstUserMessageId },
@@ -452,6 +474,7 @@ internal fun AgentChatBody(
                 onBubbleChanged = { tickBubbleTick = it },
                 onOpenOutline = openTickOutline,
                 onJumpToBottom = jumpToLatestTurn,
+                onWakeRail = wakeTickRail,
                 onScrubYFractionChanged = { tickBubbleYFraction = it },
             )
         }
@@ -539,6 +562,7 @@ internal fun AgentChatBody(
                 tickScrubMessageId = tickScrubMessageId,
                 tickScrubbing = tickRailScrubbing,
                 tickRailVisible = tickRailVisible,
+                tickRailExpanded = tickRailExpanded,
                 onTickRailVisibilityChanged = { tickRailVisibleReported = it },
                 onSubmit = { text ->
                     // Hide only for this submit action, never for a later streaming/tool update.
@@ -660,6 +684,7 @@ internal fun AgentChatScaffold(
     // Eta Mod：刻度轨可见性——tickRailVisible 下发给底部栏（带子淡入淡出），
     // onTickRailVisibilityChanged 上报自消息列表的锚点观测（PATCH_03）。
     tickRailVisible: Boolean = false,
+    tickRailExpanded: Boolean = false,
     onTickRailVisibilityChanged: (Boolean) -> Unit = {},
     onSubmit: (String) -> Unit,
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
@@ -794,8 +819,8 @@ internal fun AgentChatScaffold(
         val streamingJumpVisible = isStreaming && !keepBottomAnchored &&
             !tickScrubbing && !voiceOverlayActive &&
             onJumpToLatestTurn != null && turnTicks.isNotEmpty()
-        // 按需玻璃取样：仅当时间轨可见或流式追尾胶囊可见时挂载，常态 0 离屏重绘开销。
-        val railGlassBackdrop = if ((tickRail != null && tickRailVisible) || streamingJumpVisible) {
+        // 按需玻璃取样：仅当时间轨处于展开态（滚动/刮擦中）或流式追尾胶囊可见时挂载；静读收边态 0 离屏重绘开销。
+        val railGlassBackdrop = if ((tickRail != null && tickRailVisible && (tickRailExpanded || tickScrubbing)) || streamingJumpVisible) {
             rememberVoiceGlassBackdrop()
         } else {
             null
@@ -891,8 +916,7 @@ internal fun AgentChatScaffold(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = topBarInset + 10.dp, bottom = bottomPadding + 16.dp)
-                    .padding(end = 6.dp),
+                    .padding(top = topBarInset + 10.dp, bottom = bottomPadding + 16.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 if (tickRailVisible) {
@@ -904,7 +928,7 @@ internal fun AgentChatScaffold(
                             onOpenOutline = onOpenTickOutline,
                             modifier = Modifier
                                 .align(BiasAlignment(horizontalBias = 1f, verticalBias = bubbleBias))
-                                .padding(end = TurnTickRailWidth + 10.dp),
+                                .padding(end = TurnTickRailWidth + 16.dp),
                         )
                     }
                 }
@@ -920,6 +944,8 @@ internal fun AgentChatScaffold(
 // 是纯位置判断（到锚定底部立刻消失）；刻度条多留 2.5 秒，给刚到到底部的用户
 // 一个顺手点刻度跳回去的窗口。单点常量，真机可调。
 private const val TICK_RAIL_IDLE_HIDE_DELAY_MS = 2500L
+private const val TICK_RAIL_AUTO_DOCK_DELAY_MS = 1500L
+private const val TICK_RAIL_WAKE_HOLD_MS = 2600L
 
 // Eta Mod：轮次刻度轨跟随——锚点观测流里多发的一组视口位置，随 flow 值一起去重。
 private data class TurnFollowState(

@@ -485,6 +485,16 @@ internal fun inlineText(
 ): AnnotatedString = MarkdownInlineBuilder(source, links, style).build(nodes)
 
 internal const val DOCUMENT_IMAGE_TAG = "eta.document.image"
-internal fun supportedDocumentImageSource(source: String): Boolean =
-    source.startsWith("/") || source.startsWith("data:image/", true) ||
-        source.substringBefore(':').lowercase() in setOf("http", "https", "file", "content")
+private val RELATIVE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
+internal fun supportedDocumentImageSource(source: String): Boolean {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("/") || trimmed.startsWith("data:image/", true)) return true
+    if ("://" in trimmed) {
+        return trimmed.substringBefore("://").lowercase() in setOf("http", "https", "file", "content", "minis")
+    }
+    if (trimmed.startsWith("content:", true) || trimmed.startsWith("file:", true)) return true
+    val ext = trimmed.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+    return ext in RELATIVE_IMAGE_EXTENSIONS && !trimmed.contains('\u0000')
+}

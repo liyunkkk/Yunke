@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model
 
 import org.json.JSONArray
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.delegation.SubAgentPollGuard
@@ -24,6 +25,7 @@ internal object AgentToolCatalog {
         filterAdvertised(capabilities.project(JSONArray().also { tools ->
             AgentQuestionToolCatalog.appendTo(tools)
             AgentTodoToolCatalog.appendTo(tools)
+            PresentFilesToolCatalog.appendTo(tools)
             AgentContextAppToolCatalog.appendTo(tools)
             AgentSelfToolCatalog.appendTo(tools)
             AgentSpeechToolCatalog.appendTo(tools)

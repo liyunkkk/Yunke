@@ -26,10 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -225,8 +223,16 @@ internal const val MIN_TURN_TICKS = 3
 /** 纵向液态玻璃时间轨标准宽度（按住/展开态，含触控热区）。 */
 internal val TurnTickRailWidth = 34.dp
 
-/** 滚动轻显态的极窄宽度（降低遮挡感）。 */
-private val TurnTickRailIdleWidth = 28.dp
+/** 滚动轻显态的窄胶囊宽度。 */
+private val TurnTickRailIdleWidth = 26.dp
+
+/** 静读自动收边后的极细贴边拉耳宽度（完全落在正文 16dp 右边距内，0 像素遮挡文字）。 */
+internal val TurnTickRailDockedWidth = 5.dp
+
+/** 贴边拉耳高度与触控热区宽度。 */
+private val TurnTickRailDockedHeight = 56.dp
+private val TurnTickRailDockedHitWidth = 20.dp
+private val TurnTickRailExpandedHeight = 312.dp
 
 /** 兼容旧引用。 */
 internal val TurnTickRailHeight = TurnTickRailWidth
@@ -336,10 +342,12 @@ internal fun TurnTickRail(
     onScrubEnd: (atLatest: Boolean) -> Unit,
     onBubbleChanged: (TurnTick?) -> Unit,
     visible: Boolean = true,
+    docked: Boolean = false,
     isStreaming: Boolean = false,
     backdrop: LayerBackdrop? = null,
     onOpenOutline: (() -> Unit)? = null,
     onJumpToBottom: (() -> Unit)? = null,
+    onWakeRail: (() -> Unit)? = null,
     onScrubYFractionChanged: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -375,18 +383,39 @@ internal fun TurnTickRail(
     var scrubTarget by remember { mutableIntStateOf(-1) }
     var touching by remember { mutableStateOf(false) }
 
+    val effectiveDocked = docked && !touching
     val touchAnim by animateFloatAsState(
         targetValue = if (touching) 1f else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
         label = "turnTickTouch",
     )
+    val expandAnim by animateFloatAsState(
+        targetValue = if (effectiveDocked) 0f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.86f),
+        label = "turnTickExpand",
+    )
     val capsuleWidth by animateDpAsState(
-        targetValue = if (touching) TurnTickRailWidth else TurnTickRailIdleWidth,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
+        targetValue = when {
+            effectiveDocked -> TurnTickRailDockedWidth
+            touching -> TurnTickRailWidth
+            else -> TurnTickRailIdleWidth
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.86f),
         label = "turnTickCapsuleWidth",
+    )
+    val capsuleHeight by animateDpAsState(
+        targetValue = if (effectiveDocked) TurnTickRailDockedHeight else TurnTickRailExpandedHeight,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.86f),
+        label = "turnTickCapsuleHeight",
+    )
+    val edgePadding by animateDpAsState(
+        targetValue = if (effectiveDocked) 2.dp else 6.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.86f),
+        label = "turnTickEdgePadding",
     )
 
     val currentTicks by rememberUpdatedState(ticks)
+    val currentEffectiveDocked by rememberUpdatedState(effectiveDocked)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnScrubStart by rememberUpdatedState(onScrubStart)
     val currentOnScrubTick by rememberUpdatedState(onScrubTick)
@@ -394,6 +423,7 @@ internal fun TurnTickRail(
     val currentOnBubbleChanged by rememberUpdatedState(onBubbleChanged)
     val currentOnOpenOutline by rememberUpdatedState(onOpenOutline)
     val currentOnJumpToBottom by rememberUpdatedState(onJumpToBottom)
+    val currentOnWakeRail by rememberUpdatedState(onWakeRail)
     val currentOnScrubYFractionChanged by rememberUpdatedState(onScrubYFractionChanged)
 
     fun displayTurn(): Float = when {
@@ -439,17 +469,20 @@ internal fun TurnTickRail(
         derivedStateOf { displayTurn().roundToInt().coerceIn(0, (currentTicks.size - 1).coerceAtLeast(0)) }
     }
     val capsuleShape = RoundedCornerShape(17.dp)
+    val dockedHandleBg = if (dark) Color.White.copy(alpha = 0.22f) else Color(0xFF1E293B).copy(alpha = 0.14f)
+    val hitWidth = if (capsuleWidth < TurnTickRailDockedHitWidth) TurnTickRailDockedHitWidth else capsuleWidth
 
     Column(
         modifier = modifier
+            .padding(end = edgePadding)
             .graphicsLayer { alpha = railAlpha },
         horizontalAlignment = Alignment.End,
     ) {
-        // 滚动轻显态：极小浮标「8/24」，按住刮擦时淡出让位给左侧富预览卡。
+        // 滚动轻显态：极小浮标「8/24」，静读收边态和按住刮擦态均隐藏，绝不遮挡正文。
         AnimatedVisibility(
-            visible = visible && !touching,
+            visible = visible && !effectiveDocked && !touching,
             enter = fadeIn(tween(140)) + scaleIn(tween(160), initialScale = 0.88f),
-            exit = fadeOut(tween(90)) + scaleOut(tween(100), targetScale = 0.88f),
+            exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.88f),
         ) {
             val counterShape = RoundedCornerShape(10.dp)
             Box(
@@ -491,308 +524,392 @@ internal fun TurnTickRail(
             }
         }
 
-        // 主载体：无色液态玻璃游标胶囊（轨顶目录钮 + 中段横向鱼眼刻度 + 轨底一键回底钮）
-        Column(
+        // 外层稳定热区：停靠拉耳态视觉仅 5dp（0 遮挡正文），触控热区始终保持 ≥20dp 方便大拇指一键拉出。
+        Box(
             modifier = Modifier
-                .width(capsuleWidth)
-                .fillMaxHeight(0.58f)
-                .heightIn(min = 196.dp, max = 408.dp)
-                .liquidGlassSurface(
-                    shape = capsuleShape,
-                    backdrop = backdrop,
-                    surfaceAlpha = if (dark) 0.56f else 0.52f,
-                    elevation = 10.dp,
-                )
-                .padding(vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .width(hitWidth)
+                .height(capsuleHeight)
+                .semantics {
+                    if (effectiveDocked) {
+                        contentDescription = "时间轨贴边拉耳，点按展开，上下拖动切换轮次，左滑打开目录"
+                    }
+                },
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            // 轨顶：一键打开「对话时间线目录」
-            if (currentOnOpenOutline != null) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 24.dp, height = 26.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            primaryColor.copy(alpha = if (dark) 0.22f else 0.12f),
-                        )
-                        .then(
-                            if (visible) {
-                                Modifier.clickable(
-                                    role = Role.Button,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                                    currentOnOpenOutline?.invoke()
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .semantics { contentDescription = "打开对话时间线目录" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    OutlineMiniIcon(
-                        color = primaryColor,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.56f)
-                        .height(0.5.dp)
-                        .background(dividerColor),
-                )
-            }
-
-            // 中段：横向精密游标刻度 + 高斯鱼眼波浪 + 语义微色点
-            Canvas(
+            // 视觉载体层（贴紧右缘）：静读为 5dp 极细拉耳（0 模糊开销），展开为无色液态玻璃胶囊。
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .onSizeChanged { railLengthPx = it.height.toFloat() }
-                    .pointerInput(slotPx, visible, swipeLeftThresholdPx) {
-                        // 隐藏时不接手势，绝不拦截消息区右侧点击与文本选择。
-                        if (!visible) return@pointerInput
-                        val touchSlop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            touching = true
-                            val startTurn = displayTurn()
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var scrubbing = false
-                            var openedOutline = false
+                    .align(Alignment.CenterEnd)
+                    .width(capsuleWidth)
+                    .height(capsuleHeight)
+                    .then(
+                        if (expandAnim > 0.08f) {
+                            Modifier.liquidGlassSurface(
+                                shape = capsuleShape,
+                                backdrop = backdrop,
+                                surfaceAlpha = if (dark) 0.56f else 0.52f,
+                                elevation = (10f * expandAnim).dp,
+                            )
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(dockedHandleBg, CircleShape)
+                        },
+                    ),
+            )
 
-                            fun reportPointerFraction(yPx: Float) {
-                                if (railLengthPx > 0f) {
-                                    currentOnScrubYFractionChanged((yPx / railLengthPx).coerceIn(0f, 1f))
-                                }
+            // 交互与刻度内容层：宽度随 hitWidth，保证停靠态也能轻松抓到 Canvas 连续拖动展开。
+            Column(
+                modifier = Modifier
+                    .width(hitWidth)
+                    .height(capsuleHeight)
+                    .padding(vertical = if (expandAnim > 0.35f) 4.dp else 0.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                // 轨顶：一键打开「对话时间线目录」（仅展开态显示）
+                if (currentOnOpenOutline != null && expandAnim > 0.55f) {
+                    val buttonAlpha = ((expandAnim - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .width(capsuleWidth)
+                            .graphicsLayer { alpha = buttonAlpha },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 22.dp, height = 24.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        primaryColor.copy(alpha = if (dark) 0.22f else 0.12f),
+                                    )
+                                    .then(
+                                        if (visible && !effectiveDocked) {
+                                            Modifier.clickable(
+                                                role = Role.Button,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                                currentOnOpenOutline?.invoke()
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .semantics { contentDescription = "打开对话时间线目录" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                OutlineMiniIcon(
+                                    color = primaryColor,
+                                    modifier = Modifier.size(12.dp),
+                                )
                             }
-                            reportPointerFraction(down.position.y)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.56f)
+                                    .height(0.5.dp)
+                                    .background(dividerColor),
+                            )
+                        }
+                    }
+                }
 
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: event.changes.firstOrNull()
-                                        ?: break
-                                    if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                                        if (!scrubbing && !openedOutline) {
-                                            // 未越过滑动阈值：轻点直接跳转到对应轮次。
-                                            touching = false
-                                            val center = railLengthPx / 2f
-                                            val index = (displayTurn() + (down.position.y - center) / slotPx)
-                                                .roundToInt()
-                                                .coerceIn(0, currentTicks.lastIndex)
-                                            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                                            currentOnTap(currentTicks[index])
-                                        }
-                                        break
+                // 中段：静读态在右缘 5dp 内绘制贴边进度微游标，展开态绘制横向精密游标刻度 + 高斯鱼眼波浪 + 语义微色点
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onSizeChanged { railLengthPx = it.height.toFloat() }
+                        .pointerInput(slotPx, visible, swipeLeftThresholdPx) {
+                            // 隐藏时不接手势，绝不拦截消息区右侧点击与文本选择。
+                            if (!visible) return@pointerInput
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val startedDocked = currentEffectiveDocked
+                                touching = true
+                                val startTurn = displayTurn()
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var scrubbing = false
+                                var openedOutline = false
+
+                                fun reportPointerFraction(yPx: Float) {
+                                    if (railLengthPx > 0f) {
+                                        currentOnScrubYFractionChanged((yPx / railLengthPx).coerceIn(0f, 1f))
                                     }
+                                }
+                                reportPointerFraction(down.position.y)
 
-                                    val delta = change.positionChange()
-                                    totalDx += delta.x
-                                    totalDy += delta.y
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                            ?: break
+                                        if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                            if (!scrubbing && !openedOutline) {
+                                                touching = false
+                                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                                if (startedDocked && currentOnWakeRail != null) {
+                                                    // 轻点贴边拉耳：唤醒完整时间轨，方便点击目录/回底或看清刻度。
+                                                    currentOnWakeRail?.invoke()
+                                                } else {
+                                                    // 展开态未越过滑动阈值：轻点直接跳转到对应轮次。
+                                                    val center = railLengthPx / 2f
+                                                    val index = (displayTurn() + (down.position.y - center) / slotPx)
+                                                        .roundToInt()
+                                                        .coerceIn(0, currentTicks.lastIndex)
+                                                    currentOnTap(currentTicks[index])
+                                                }
+                                            }
+                                            break
+                                        }
 
-                                    // 刮擦中或直接向左推越过 42dp 阈值：顺滑唤出「时间线目录」。
-                                    val canOpenOutline = currentOnOpenOutline != null
-                                    val triggerOutlineDirect = !scrubbing && canOpenOutline &&
-                                        -totalDx >= swipeLeftThresholdPx &&
-                                        abs(totalDx) > abs(totalDy) * 1.15f
-                                    val triggerOutlineFromScrub = scrubbing && canOpenOutline &&
-                                        -totalDx >= swipeLeftThresholdPx
+                                        val delta = change.positionChange()
+                                        totalDx += delta.x
+                                        totalDy += delta.y
 
-                                    if (triggerOutlineDirect || triggerOutlineFromScrub) {
-                                        openedOutline = true
-                                        change.consume()
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        // 刮擦中或直接向左推越过阈值：顺滑唤出「时间线目录」。
+                                        val canOpenOutline = currentOnOpenOutline != null
+                                        val effectiveLeftThreshold = if (startedDocked) {
+                                            swipeLeftThresholdPx * 0.8f
+                                        } else {
+                                            swipeLeftThresholdPx
+                                        }
+                                        val triggerOutlineDirect = !scrubbing && canOpenOutline &&
+                                            -totalDx >= effectiveLeftThreshold &&
+                                            abs(totalDx) > abs(totalDy) * 1.15f
+                                        val triggerOutlineFromScrub = scrubbing && canOpenOutline &&
+                                            -totalDx >= swipeLeftThresholdPx
+
+                                        if (triggerOutlineDirect || triggerOutlineFromScrub) {
+                                            openedOutline = true
+                                            change.consume()
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            touching = false
+                                            scrubTarget = -1
+                                            scrubTurn = -1f
+                                            currentOnBubbleChanged(null)
+                                            if (scrubbing) {
+                                                currentOnScrubEnd(false)
+                                            }
+                                            currentOnOpenOutline?.invoke()
+                                            break
+                                        }
+
+                                        if (!scrubbing && abs(totalDy) >= touchSlop) {
+                                            scrubbing = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            currentOnScrubStart()
+                                        }
+
+                                        if (scrubbing) {
+                                            change.consume()
+                                            reportPointerFraction(change.position.y)
+                                            scrubTurn = (startTurn - totalDy / slotPx)
+                                                .coerceIn(0f, currentTicks.lastIndex.toFloat())
+                                            fireScrubTarget()
+                                        }
+                                    }
+                                } finally {
+                                    if (scrubbing && !openedOutline) {
+                                        val atLatest = scrubTarget == currentTicks.lastIndex
                                         touching = false
                                         scrubTarget = -1
                                         scrubTurn = -1f
                                         currentOnBubbleChanged(null)
-                                        if (scrubbing) {
-                                            currentOnScrubEnd(false)
-                                        }
-                                        currentOnOpenOutline?.invoke()
-                                        break
+                                        currentOnScrubEnd(atLatest)
+                                    } else if (!openedOutline) {
+                                        touching = false
+                                        scrubTarget = -1
+                                        scrubTurn = -1f
                                     }
-
-                                    if (!scrubbing && abs(totalDy) >= touchSlop) {
-                                        scrubbing = true
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        currentOnScrubStart()
-                                    }
-
-                                    if (scrubbing) {
-                                        change.consume()
-                                        reportPointerFraction(change.position.y)
-                                        scrubTurn = (startTurn - totalDy / slotPx)
-                                            .coerceIn(0f, currentTicks.lastIndex.toFloat())
-                                        fireScrubTarget()
-                                    }
-                                }
-                            } finally {
-                                if (scrubbing && !openedOutline) {
-                                    val atLatest = scrubTarget == currentTicks.lastIndex
-                                    touching = false
-                                    scrubTarget = -1
-                                    scrubTurn = -1f
-                                    currentOnBubbleChanged(null)
-                                    currentOnScrubEnd(atLatest)
-                                } else if (!openedOutline) {
-                                    touching = false
-                                    scrubTarget = -1
-                                    scrubTurn = -1f
                                 }
                             }
-                        }
-                    },
-            ) {
-                val count = currentTicks.size
-                if (count == 0 || size.height <= 0f) return@Canvas
+                        },
+                ) {
+                    val count = currentTicks.size
+                    if (count == 0 || size.height <= 0f) return@Canvas
 
-                val centerY = size.height / 2f
-                // 略微偏右 1.5dp 留出左侧语义微色点的呼吸空间
-                val barCenterX = size.width * 0.56f
-                val turn = when {
-                    scrubTurn >= 0f -> scrubTurn
-                    currentTurn.value >= 0f -> currentTurn.value.coerceIn(0f, (count - 1).toFloat())
-                    else -> (count - 1).toFloat()
-                }
-                val highlight = turn.roundToInt().coerceIn(0, count - 1)
-                val maxBarWidth = (size.width - dotGapPx * 2f).coerceAtLeast(activeLenIdlePx)
-
-                for (i in 0 until count) {
-                    val y = centerY + (i - turn) * slotPx
-                    if (y < -slotPx || y > size.height + slotPx) continue
-
-                    val topFade = (y / edgeFadePx).coerceIn(0f, 1f)
-                    val bottomFade = ((size.height - y) / edgeFadePx).coerceIn(0f, 1f)
-                    val edgeFade = minOf(topFade, bottomFade)
-                    if (edgeFade <= 0.01f) continue
-
-                    val tick = currentTicks[i]
-                    val isActive = i == highlight
-                    val isMilestone = (i == 0 || i == count - 1 || (i + 1) % 5 == 0)
-                    val dist = abs(i - turn)
-                    val gauss = turnTickFisheyeWeight(dist) * touchAnim
-
-                    val barLength = if (isActive) {
-                        (activeLenIdlePx + (activeLenScrubPx - activeLenIdlePx) * touchAnim)
-                            .coerceAtMost(maxBarWidth)
-                    } else {
-                        val baseLen = if (isMilestone) milestoneLenPx else standardLenPx
-                        (baseLen + fisheyeLenBoostPx * gauss).coerceAtMost(maxBarWidth * 0.88f)
+                    val turn = when {
+                        scrubTurn >= 0f -> scrubTurn
+                        currentTurn.value >= 0f -> currentTurn.value.coerceIn(0f, (count - 1).toFloat())
+                        else -> (count - 1).toFloat()
                     }
+                    val visualWidthPx = capsuleWidth.toPx().coerceAtMost(size.width)
+                    val visualLeftPx = size.width - visualWidthPx
 
-                    val barThickness = if (isActive) {
-                        activeThickIdlePx + (activeThickScrubPx - activeThickIdlePx) * touchAnim
-                    } else {
-                        baseThickPx + fisheyeThickBoostPx * gauss
-                    }
-
-                    val baseAlpha = when {
-                        isActive -> 1f
-                        isMilestone -> 0.68f + 0.24f * gauss
-                        else -> 0.36f + 0.44f * gauss
-                    }.coerceAtMost(1f)
-                    val alpha = baseAlpha * edgeFade
-
-                    val barLeft = barCenterX - barLength / 2f
-                    val barTop = y - barThickness / 2f
-
-                    // 中心当前轮在刮擦态附加克制的主色光晕
-                    if (isActive && touchAnim > 0.05f) {
-                        val haloPad = 2.dp.toPx() * touchAnim
+                    // 静读收边态：极简贴边拉耳上的主色进度小游标（紧贴最右 5dp 内，0 遮挡正文）
+                    val handleFade = (1f - expandAnim * 2.2f).coerceIn(0f, 1f)
+                    if (handleFade > 0.01f) {
+                        val frac = if (count > 1) (turn / (count - 1).toFloat()).coerceIn(0f, 1f) else 1f
+                        val thumbH = 14.dp.toPx().coerceAtMost(size.height * 0.45f)
+                        val thumbW = (visualWidthPx * 0.62f).coerceAtLeast(2.2.dp.toPx())
+                        val padY = 4.dp.toPx()
+                        val travel = (size.height - thumbH - padY * 2f).coerceAtLeast(0f)
+                        val thumbTop = padY + travel * frac
+                        val thumbLeft = visualLeftPx + (visualWidthPx - thumbW) / 2f
                         drawRoundRect(
                             color = primaryColor,
-                            topLeft = Offset(barLeft - haloPad, barTop - haloPad),
-                            size = Size(barLength + haloPad * 2f, barThickness + haloPad * 2f),
-                            cornerRadius = CornerRadius((barThickness + haloPad * 2f) / 2f),
-                            alpha = 0.22f * touchAnim * edgeFade,
+                            topLeft = Offset(thumbLeft, thumbTop),
+                            size = Size(thumbW, thumbH),
+                            cornerRadius = CornerRadius(thumbW / 2f),
+                            alpha = (if (hasStreamingTail && pulsePhase > 0f) 0.55f + 0.45f * pulsePhase else 0.85f) * handleFade,
                         )
                     }
 
-                    drawRoundRect(
-                        color = if (isActive) primaryColor else tickBaseColor,
-                        topLeft = Offset(barLeft, barTop),
-                        size = Size(barLength, barThickness),
-                        cornerRadius = CornerRadius(barThickness / 2f),
-                        alpha = alpha,
-                    )
+                    val tickReveal = ((expandAnim - 0.30f) / 0.70f).coerceIn(0f, 1f)
+                    if (tickReveal <= 0.01f) return@Canvas
 
-                    // 语义微色点（方案 C）：青色 = 含图/文件附件，琥珀 = 多步工具/思考
-                    if (!isActive && (tick.hasAttachments || tick.hasWorkSteps)) {
-                        val dotColor = if (tick.hasAttachments) mediaDotColor else toolDotColor
-                        val dotX = (barLeft - dotGapPx).coerceAtLeast(dotRadiusPx + 2.dp.toPx())
-                        drawCircle(
-                            color = dotColor,
-                            radius = dotRadiusPx * (0.9f + 0.22f * gauss),
-                            center = Offset(dotX, y),
-                            alpha = (0.82f + 0.18f * gauss) * edgeFade,
-                        )
-                    }
+                    val centerY = size.height / 2f
+                    // 略微偏右留出左侧语义微色点的呼吸空间
+                    val barCenterX = visualLeftPx + visualWidthPx * 0.56f
+                    val highlight = turn.roundToInt().coerceIn(0, count - 1)
+                    val maxBarWidth = (visualWidthPx - dotGapPx * 2f).coerceAtLeast(activeLenIdlePx * 0.75f)
 
-                    // 末轮流式生成呼吸脉动指示（State 04）
-                    if (hasStreamingTail && i == count - 1 && pulsePhase > 0f) {
-                        val pulseX = (barLeft - dotGapPx).coerceAtLeast(dotRadiusPx + 2.5.dp.toPx())
-                        drawCircle(
-                            color = primaryColor,
-                            radius = dotRadiusPx * 2.1f,
-                            center = Offset(pulseX, y),
-                            alpha = 0.28f * pulsePhase * edgeFade,
+                    for (i in 0 until count) {
+                        val y = centerY + (i - turn) * slotPx
+                        if (y < -slotPx || y > size.height + slotPx) continue
+
+                        val topFade = (y / edgeFadePx).coerceIn(0f, 1f)
+                        val bottomFade = ((size.height - y) / edgeFadePx).coerceIn(0f, 1f)
+                        val edgeFade = minOf(topFade, bottomFade) * tickReveal
+                        if (edgeFade <= 0.01f) continue
+
+                        val tick = currentTicks[i]
+                        val isActive = i == highlight
+                        val isMilestone = (i == 0 || i == count - 1 || (i + 1) % 5 == 0)
+                        val dist = abs(i - turn)
+                        val gauss = turnTickFisheyeWeight(dist) * touchAnim
+
+                        val barLength = if (isActive) {
+                            (activeLenIdlePx + (activeLenScrubPx - activeLenIdlePx) * touchAnim)
+                                .coerceAtMost(maxBarWidth)
+                        } else {
+                            val baseLen = if (isMilestone) milestoneLenPx else standardLenPx
+                            (baseLen + fisheyeLenBoostPx * gauss).coerceAtMost(maxBarWidth * 0.88f)
+                        }
+
+                        val barThickness = if (isActive) {
+                            activeThickIdlePx + (activeThickScrubPx - activeThickIdlePx) * touchAnim
+                        } else {
+                            baseThickPx + fisheyeThickBoostPx * gauss
+                        }
+
+                        val baseAlpha = when {
+                            isActive -> 1f
+                            isMilestone -> 0.68f + 0.24f * gauss
+                            else -> 0.36f + 0.44f * gauss
+                        }.coerceAtMost(1f)
+                        val alpha = baseAlpha * edgeFade
+
+                        val barLeft = barCenterX - barLength / 2f
+                        val barTop = y - barThickness / 2f
+
+                        // 中心当前轮在刮擦态附加克制的主色光晕
+                        if (isActive && touchAnim > 0.05f) {
+                            val haloPad = 2.dp.toPx() * touchAnim
+                            drawRoundRect(
+                                color = primaryColor,
+                                topLeft = Offset(barLeft - haloPad, barTop - haloPad),
+                                size = Size(barLength + haloPad * 2f, barThickness + haloPad * 2f),
+                                cornerRadius = CornerRadius((barThickness + haloPad * 2f) / 2f),
+                                alpha = 0.22f * touchAnim * edgeFade,
+                            )
+                        }
+
+                        drawRoundRect(
+                            color = if (isActive) primaryColor else tickBaseColor,
+                            topLeft = Offset(barLeft, barTop),
+                            size = Size(barLength, barThickness),
+                            cornerRadius = CornerRadius(barThickness / 2f),
+                            alpha = alpha,
                         )
-                        drawCircle(
-                            color = primaryColor,
-                            radius = dotRadiusPx * 1.1f,
-                            center = Offset(pulseX, y),
-                            alpha = pulsePhase * edgeFade,
-                        )
+
+                        // 语义微色点（方案 C）：青色 = 含图/文件附件，琥珀 = 多步工具/思考
+                        if (!isActive && (tick.hasAttachments || tick.hasWorkSteps)) {
+                            val dotColor = if (tick.hasAttachments) mediaDotColor else toolDotColor
+                            val dotX = (barLeft - dotGapPx).coerceAtLeast(visualLeftPx + dotRadiusPx + 2.dp.toPx())
+                            drawCircle(
+                                color = dotColor,
+                                radius = dotRadiusPx * (0.9f + 0.22f * gauss),
+                                center = Offset(dotX, y),
+                                alpha = (0.82f + 0.18f * gauss) * edgeFade,
+                            )
+                        }
+
+                        // 末轮流式生成呼吸脉动指示（State 04）
+                        if (hasStreamingTail && i == count - 1 && pulsePhase > 0f) {
+                            val pulseX = (barLeft - dotGapPx).coerceAtLeast(visualLeftPx + dotRadiusPx + 2.5.dp.toPx())
+                            drawCircle(
+                                color = primaryColor,
+                                radius = dotRadiusPx * 2.1f,
+                                center = Offset(pulseX, y),
+                                alpha = 0.28f * pulsePhase * edgeFade,
+                            )
+                            drawCircle(
+                                color = primaryColor,
+                                radius = dotRadiusPx * 1.1f,
+                                center = Offset(pulseX, y),
+                                alpha = pulsePhase * edgeFade,
+                            )
+                        }
                     }
                 }
-            }
 
-            // 轨底：一键回到底部最新消息
-            if (currentOnJumpToBottom != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.56f)
-                        .height(0.5.dp)
-                        .background(dividerColor),
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .size(width = 24.dp, height = 26.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
-                        )
-                        .then(
-                            if (visible) {
-                                Modifier.clickable(
-                                    role = Role.Button,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                                    currentOnJumpToBottom?.invoke()
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .semantics { contentDescription = "回到底部最新消息" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowDownward,
-                        contentDescription = null,
-                        tint = if (dark) LiquidGlassInkSecondaryDark else LiquidGlassInkSecondaryLight,
-                        modifier = Modifier.size(13.dp),
-                    )
+                // 轨底：一键回到底部最新消息（仅展开态显示）
+                if (currentOnJumpToBottom != null && expandAnim > 0.55f) {
+                    val buttonAlpha = ((expandAnim - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .width(capsuleWidth)
+                            .graphicsLayer { alpha = buttonAlpha },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.56f)
+                                    .height(0.5.dp)
+                                    .background(dividerColor),
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 22.dp, height = 24.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
+                                    )
+                                    .then(
+                                        if (visible && !effectiveDocked) {
+                                            Modifier.clickable(
+                                                role = Role.Button,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                                currentOnJumpToBottom?.invoke()
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .semantics { contentDescription = "回到底部最新消息" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDownward,
+                                    contentDescription = null,
+                                    tint = if (dark) LiquidGlassInkSecondaryDark else LiquidGlassInkSecondaryLight,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

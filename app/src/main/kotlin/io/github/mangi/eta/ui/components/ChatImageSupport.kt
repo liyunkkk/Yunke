@@ -13,9 +13,12 @@ import io.github.mangi.eta.agent.media.AgentChatImageCache
 import io.github.mangi.eta.agent.media.AgentVideoCodec
 import io.github.mangi.eta.agent.media.MAX_AGENT_IMAGE_BYTES
 import io.github.mangi.eta.agent.model.AgentHttpClient
+import io.github.mangi.eta.agent.terminal.LinuxGuestPathResolver
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,12 +76,9 @@ internal object ChatImageBytes {
             source.startsWith("content://", ignoreCase = true) -> {
                 readUri(context, Uri.parse(source))
             }
-            source.startsWith("file://", ignoreCase = true) -> {
-                val path = Uri.parse(source).path ?: return null
-                readFile(path)
+            else -> {
+                resolveLocalChatImagePath(context, source)?.let(::readFile)
             }
-            source.startsWith("/") -> readFile(source)
-            else -> null
         }
     }
 
@@ -249,14 +249,90 @@ internal fun resolveChatImageSource(
     return content.trim().takeIf(::isDirectChatImageSource)
 }
 
+private val LOCAL_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
+/**
+ * 解析 Markdown 或交付卡片里的本地图片路径：
+ * 支持 Android 绝对路径、file:// URI、Linux 容器路径（/workspace、/var/minis、minis://）
+ * 以及工作区 / 共享存储相对路径（如 Download/EtaWorker/.../preview.png）。
+ */
+internal fun resolveLocalChatImagePath(context: Context, source: String): String? {
+    val trimmed = source.trim().trim('<', '>')
+    if (trimmed.isEmpty() || '\u0000' in trimmed) return null
+
+    val workspaceHost = runCatching { LinuxGuestPathResolver.workspaceHostForApp(context) }.getOrNull()
+    val allowedRoots = buildList {
+        add(File("/storage/emulated/0").canonicalPath)
+        add(File("/sdcard").canonicalPath)
+        workspaceHost?.let { add(it.canonicalPath) }
+        add(context.filesDir.canonicalPath)
+        add(context.cacheDir.canonicalPath)
+    }.distinct()
+
+    fun accept(candidate: File): String? {
+        val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
+        if (!canonical.isFile) return null
+        val path = canonical.path
+        if (allowedRoots.none { root -> path == root || path.startsWith("$root/") }) return null
+        return path
+    }
+
+    val decoded = runCatching { URLDecoder.decode(trimmed, StandardCharsets.UTF_8.name()) }.getOrDefault(trimmed)
+
+    when {
+        trimmed.startsWith("file://", ignoreCase = true) -> {
+            val rawPath = Uri.parse(trimmed).path ?: return null
+            accept(File(LinuxGuestPathResolver.resolveForApp(context, rawPath)))?.let { return it }
+            return accept(File(rawPath))
+        }
+        trimmed.startsWith(LinuxGuestPathResolver.MINIS_SCHEME, ignoreCase = true) -> {
+            val mapped = LinuxGuestPathResolver.resolveForApp(context, trimmed)
+            return accept(File(mapped))
+        }
+        trimmed.startsWith("/") -> {
+            for (candidatePath in listOf(trimmed, decoded).distinct()) {
+                accept(File(LinuxGuestPathResolver.resolveForApp(context, candidatePath)))?.let { return it }
+                accept(File(candidatePath))?.let { return it }
+            }
+            return null
+        }
+        "://" in trimmed -> return null
+        else -> {
+            // 相对路径：依次尝试工作区、/storage/emulated/0、/sdcard、Download/EtaWorker
+            for (rawRel in listOf(trimmed, decoded).distinct()) {
+                val rel = rawRel.removePrefix("./").trimStart('/')
+                if (rel.isEmpty()) continue
+                val bases = buildList {
+                    workspaceHost?.let { add(it) }
+                    add(File("/storage/emulated/0"))
+                    add(File("/sdcard"))
+                    add(File("/storage/emulated/0/Download/EtaWorker"))
+                }
+                for (base in bases) {
+                    accept(File(base, rel))?.let { return it }
+                }
+            }
+            return null
+        }
+    }
+}
+
 internal fun isDirectChatImageSource(value: String): Boolean {
     val source = value.trim()
-    return source.startsWith("data:image/", ignoreCase = true) ||
+    if (source.isEmpty()) return false
+    if (source.startsWith("data:image/", ignoreCase = true) ||
         source.startsWith("http://", ignoreCase = true) ||
         source.startsWith("https://", ignoreCase = true) ||
         source.startsWith("content://", ignoreCase = true) ||
         source.startsWith("file://", ignoreCase = true) ||
+        source.startsWith(LinuxGuestPathResolver.MINIS_SCHEME, ignoreCase = true) ||
         (source.startsWith("/") && source.contains('.'))
+    ) {
+        return true
+    }
+    if ("://" in source) return false
+    val ext = source.substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
+    return ext in LOCAL_IMAGE_EXTENSIONS && !source.contains('\u0000')
 }
 
 internal fun chatImageMimeType(source: String): String {

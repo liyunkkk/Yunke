@@ -33,16 +33,113 @@ internal fun chatLocalFilePath(link: String): String? {
 
 internal fun chatFileMime(name: String): String = when (File(name).extension.lowercase()) {
     "apk" -> "application/vnd.android.package-archive"
-    "md", "log", "kt", "py" -> "text/plain"
+    "html", "htm" -> "text/html"
+    "md", "log", "kt", "py", "json", "yml", "yaml", "xml", "sh" -> "text/plain"
+    "zip" -> "application/zip"
+    "pdf" -> "application/pdf"
+    "png" -> "image/png"
+    "jpg", "jpeg" -> "image/jpeg"
+    "webp" -> "image/webp"
+    "gif" -> "image/gif"
     else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(File(name).extension.lowercase()) ?: "application/octet-stream"
+}
+
+/**
+ * 解析对话链接或交付卡片指向的宿主文件：支持绝对路径、/workspace、/var/minis、minis://、file://
+ * 以及共享存储 / 工作区相对路径（例如 Download/EtaWorker/...）。
+ */
+internal fun resolveDeliverableFile(context: Context, requested: String): File? {
+    val trimmed = requested.trim().trim('<', '>')
+    if (trimmed.isEmpty() || '\u0000' in trimmed) return null
+
+    val workspaceHost = runCatching { LinuxGuestPathResolver.workspaceHostForApp(context) }.getOrNull()
+    val allowedRoots = buildList {
+        add(File("/storage/emulated/0").canonicalPath)
+        add(File("/sdcard").canonicalPath)
+        workspaceHost?.let { add(it.canonicalPath) }
+        add(context.filesDir.canonicalPath)
+    }.distinct()
+
+    fun accept(candidate: File): File? {
+        val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
+        val path = canonical.path
+        if (allowedRoots.none { root -> path == root || path.startsWith("$root/") }) return null
+        return canonical.takeIf { it.isFile }
+    }
+
+    val decoded = runCatching {
+        java.net.URLDecoder.decode(trimmed, java.nio.charset.StandardCharsets.UTF_8.name())
+    }.getOrDefault(trimmed)
+
+    if (trimmed.startsWith("file://", ignoreCase = true)) {
+        val rawPath = Uri.parse(trimmed).path ?: return null
+        accept(File(LinuxGuestPathResolver.resolveForApp(context, rawPath)))?.let { return it }
+        return accept(File(rawPath))
+    }
+    if (trimmed.startsWith(LinuxGuestPathResolver.MINIS_SCHEME, ignoreCase = true)) {
+        return accept(File(LinuxGuestPathResolver.resolveForApp(context, trimmed)))
+    }
+    if (trimmed.startsWith("/")) {
+        for (p in listOf(trimmed, decoded).distinct()) {
+            accept(File(LinuxGuestPathResolver.resolveForApp(context, p)))?.let { return it }
+            accept(File(p))?.let { return it }
+        }
+        return null
+    }
+    if ("://" in trimmed) return null
+
+    val bases = buildList {
+        workspaceHost?.let { add(it) }
+        add(File("/storage/emulated/0"))
+        add(File("/sdcard"))
+        add(File("/storage/emulated/0/Download/EtaWorker"))
+    }
+    for (rawRel in listOf(trimmed, decoded).distinct()) {
+        val rel = rawRel.removePrefix("./").trimStart('/')
+        if (rel.isEmpty()) continue
+        for (base in bases) {
+            accept(File(base, rel))?.let { return it }
+        }
+    }
+    return null
+}
+
+/** 用系统应用打开或安装交付文件（APK 直接唤起系统安装器，HTML/PDF/ZIP 交由对应查看器）。 */
+internal suspend fun openStagedChatFile(context: Context, requestedPath: String) {
+    val file = withContext(Dispatchers.IO) { stageChatFile(context, requestedPath) }
+    val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, chatFileMime(file.name))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        clipData = android.content.ClipData.newRawUri(file.name, contentUri)
+    })
+}
+
+/** 通过系统分享面板分享交付文件。 */
+internal suspend fun shareStagedChatFile(context: Context, requestedPath: String) {
+    val file = withContext(Dispatchers.IO) { stageChatFile(context, requestedPath) }
+    val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val mime = chatFileMime(file.name)
+    val share = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, contentUri)
+        putExtra(Intent.EXTRA_TITLE, file.name)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        clipData = android.content.ClipData.newRawUri(file.name, contentUri)
+    }
+    context.startActivity(Intent.createChooser(share, "分享 ${file.name}").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    })
 }
 
 /** Share a bounded snapshot, never grant access to a broad external-storage provider root. */
 internal fun stageChatFile(context: Context, requested: String): File {
-    val mapped = LinuxGuestPathResolver.resolveForApp(context, requested)
+    val resolved = resolveDeliverableFile(context, requested)
+    val mapped = resolved?.path ?: LinuxGuestPathResolver.resolveForApp(context, requested)
     val source = File(mapped).canonicalFile
-    val roots = listOf(File("/storage/emulated/0"), File("/sdcard"), LinuxGuestPathResolver.workspaceHostForApp(context))
+    val roots = listOf(File("/storage/emulated/0"), File("/sdcard"), LinuxGuestPathResolver.workspaceHostForApp(context), context.filesDir)
         .map { it.canonicalPath }
+        .distinct()
     require(roots.any { source.path.startsWith("$it/") }) { "此链接不在共享存储或工作区内" }
     val directory = File(context.cacheDir, "chat-files").apply { mkdirs() }
     val folder = File(directory, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
@@ -60,9 +157,9 @@ internal fun stageChatFile(context: Context, requested: String): File {
                 "head -c ${MAX_CHAT_FILE_BYTES + 1} -- \"\$p\" > ${shellQuote(destination.path)}"
             check(destination.createNewFile()) { "无法创建文件副本" }
             BoundedRootCommandExecutor(AndroidAgentLogger).use { root ->
-                check(root.execute(command, timeoutMillis = 15_000, maxOutputBytes = 1024).ok) { "文件不存在、无法读取或超过 64 MB" }
+                check(root.execute(command, timeoutMillis = 15_000, maxOutputBytes = 1024).ok) { "文件不存在、无法读取或超过 512 MB" }
             }
-            check(destination.length() <= MAX_CHAT_FILE_BYTES) { "文件超过 64 MB" }
+            check(destination.length() <= MAX_CHAT_FILE_BYTES) { "文件超过 512 MB" }
         }
         return destination
     } catch (e: Exception) {
@@ -105,4 +202,4 @@ internal fun rememberChatUriHandler(parent: UriHandler): UriHandler {
     }
 }
 
-private const val MAX_CHAT_FILE_BYTES = 64L * 1024 * 1024
+private const val MAX_CHAT_FILE_BYTES = 512L * 1024 * 1024

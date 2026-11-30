@@ -13,6 +13,8 @@ import io.github.mangi.eta.agent.model.AgentModelClient
 import io.github.mangi.eta.agent.model.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.AgentModelFailure
 import io.github.mangi.eta.agent.model.AgentHttpClient
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolExecutor
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
@@ -369,6 +371,7 @@ internal class AgentRuntimeRunExecutor(
                 },
                 runController = runController,
             )
+            val presentFilesToolExecutor = PresentFilesToolExecutor(context = appContext)
             if (scheduledRunContext == null) {
                 ScheduledTaskToolCatalog.appendManageTool(mcpTools)
             }
@@ -424,6 +427,8 @@ internal class AgentRuntimeRunExecutor(
                         .put("message", "此工具未包含在当前定时任务启用的能力范围内").toString())
                 } else if (call.name in ImageGenToolCatalog.names) {
                     imageGenToolExecutor.execute(call)
+                } else if (call.name in PresentFilesToolCatalog.names) {
+                    presentFilesToolExecutor.execute(call)
                 } else if (scheduledRunContext != null &&
                     !scheduledRunContext.capabilities.guiTools &&
                     AgentToolRequirements.requiresGuiControl(call.name)
