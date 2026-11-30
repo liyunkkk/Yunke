@@ -92,6 +92,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -159,6 +160,7 @@ import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.isResumeAfterCompress
 import io.github.mangi.eta.ui.model.isSteerSupplement
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -390,32 +392,45 @@ internal fun AgentChatBody(
     }
     // 列表视口同步来的浮点当前轮；刻度条刮擦期间由刻度条接管，松手后回到这里。
     val visibleTurn = remember { mutableFloatStateOf(-1f) }
-    // 刮擦气泡目标轮；气泡渲染在底部栏带子 Box 之外（带子 Box 会裁剪子内容溢出）。
+    // 刮擦气泡目标轮；气泡渲染在轨外左侧，并随手指高度平滑跟随。
     var tickBubbleTick by remember { mutableStateOf<TurnTick?>(null) }
+    var tickBubbleYFraction by remember { mutableFloatStateOf(0.5f) }
+    var tickOutlineOpen by remember { mutableStateOf(false) }
     // 轻点跳转请求：行下标换算在 AgentConversationMessages 里（PATCH_03），
     // 这里只发请求；nonce 保证同一轮连点两次也会再次触发。
     var tickJumpRequest by remember { mutableStateOf<Pair<TurnTick, Int>?>(null) }
     var tickJumpNonce by remember { mutableIntStateOf(0) }
     // 刮擦跟随目标：实时、无动画，同样由 AgentConversationMessages 消费。
     var tickScrubMessageId by remember { mutableStateOf<String?>(null) }
-    // Eta Mod：刻度轨可见性——抄上一条/下一条按钮（showMessageNavigation，约 :1830）：
-    // 平时不常驻；内层（PATCH_03）在滚动中 / 不在底部时上报 true，到底部静止
+    // Eta Mod：刻度轨可见性——平时不常驻；离开底部时上报 true，到底部静止
     // TICK_RAIL_IDLE_HIDE_DELAY_MS 后上报 false；刮擦时外层强制可见。
     var tickRailVisibleReported by remember { mutableStateOf(false) }
     var tickRailScrubbing by remember { mutableStateOf(false) }
     val tickRailVisible = tickRailScrubbing || tickRailVisibleReported
-    val tickRail: (@Composable () -> Unit)? = if (turnTicks.size >= MIN_TURN_TICKS) {
-        {
+    val jumpToTurnTick: (TurnTick) -> Unit = { tick ->
+        // 末轮即“回到底部”，由消费端走 snapListToBottom；其余轮走行下标跳转。
+        keepBottomAnchored = tick == turnTicks.lastOrNull()
+        tickJumpNonce += 1
+        tickJumpRequest = tick to tickJumpNonce
+    }
+    val jumpToLatestTurn: () -> Unit = {
+        turnTicks.lastOrNull()?.let(jumpToTurnTick)
+    }
+    val openTickOutline: () -> Unit = {
+        tickRailScrubbing = false
+        tickScrubMessageId = null
+        tickBubbleTick = null
+        tickOutlineOpen = true
+    }
+    val tickRail: (@Composable (LayerBackdrop?) -> Unit)? = if (turnTicks.size >= MIN_TURN_TICKS) {
+        { railBackdrop ->
             TurnTickRail(
                 ticks = turnTicks,
                 currentTurn = visibleTurn,
                 visible = tickRailVisible,
-                onTap = { tick ->
-                    // 末轮即“回到底部”，由消费端走 snapListToBottom；其余轮走行下标跳转。
-                    keepBottomAnchored = tick == turnTicks.lastOrNull()
-                    tickJumpNonce += 1
-                    tickJumpRequest = tick to tickJumpNonce
-                },
+                isStreaming = uiStreaming,
+                backdrop = railBackdrop,
+                onTap = jumpToTurnTick,
                 onScrubStart = {
                     tickRailScrubbing = true
                     keepBottomAnchored = false
@@ -435,6 +450,9 @@ internal fun AgentChatBody(
                     }
                 },
                 onBubbleChanged = { tickBubbleTick = it },
+                onOpenOutline = openTickOutline,
+                onJumpToBottom = jumpToLatestTurn,
+                onScrubYFractionChanged = { tickBubbleYFraction = it },
             )
         }
     } else {
@@ -511,6 +529,9 @@ internal fun AgentChatBody(
                 conversationUsage = conversationUsage,
                 tickRail = tickRail,
                 tickBubble = tickBubbleTick,
+                tickBubbleYFraction = tickBubbleYFraction,
+                onOpenTickOutline = openTickOutline,
+                onJumpToLatestTurn = jumpToLatestTurn,
                 turnTicks = turnTicks,
                 onVisibleTurnChanged = { visibleTurn.floatValue = it },
                 tickJumpRequest = tickJumpRequest,
@@ -566,6 +587,18 @@ internal fun AgentChatBody(
                 onScrollToMessageConsumed = onScrollToMessageConsumed,
                 modifier = modifier,
             )
+            if (tickOutlineOpen && turnTicks.isNotEmpty()) {
+                val activeOutlineIndex = visibleTurn.floatValue
+                    .let { if (it >= 0f) it.roundToInt() else turnTicks.lastIndex }
+                    .coerceIn(0, turnTicks.lastIndex)
+                TurnTimelineOutlineSheet(
+                    ticks = turnTicks,
+                    activeTurnIndex = activeOutlineIndex,
+                    onSelectTick = jumpToTurnTick,
+                    onJumpToBottom = jumpToLatestTurn,
+                    onDismiss = { tickOutlineOpen = false },
+                )
+            }
         }
     }
 }
@@ -611,9 +644,12 @@ internal fun AgentChatScaffold(
     onBottomAnchorChanged: (Boolean) -> Unit,
     /** 本对话累计用量（输入/输出/缓存），只给用量面板展示。 */
     conversationUsage: io.github.mangi.eta.ui.model.ConversationTokenUsageUi? = null,
-    // Eta Mod：轮次刻度轨——外层 AgentChatBody 派生，只做透传。
-    tickRail: (@Composable () -> Unit)? = null,
+    // Eta Mod：轮次刻度轨——外层 AgentChatBody 派生，透传按需玻璃取样层。
+    tickRail: (@Composable (LayerBackdrop?) -> Unit)? = null,
     tickBubble: TurnTick? = null,
+    tickBubbleYFraction: Float = 0.5f,
+    onOpenTickOutline: (() -> Unit)? = null,
+    onJumpToLatestTurn: (() -> Unit)? = null,
     turnTicks: List<TurnTick> = emptyList(),
     onVisibleTurnChanged: (Float) -> Unit = {},
     tickJumpRequest: Pair<TurnTick, Int>? = null,
@@ -755,6 +791,15 @@ internal fun AgentChatScaffold(
     ) { innerPadding ->
         val bottomPadding = innerPadding.calculateBottomPadding()
         val topBarInset = io.github.mangi.eta.ui.app.LocalChatHomeTopBarInset.current
+        val streamingJumpVisible = isStreaming && !keepBottomAnchored &&
+            !tickScrubbing && !voiceOverlayActive &&
+            onJumpToLatestTurn != null && turnTicks.isNotEmpty()
+        // 按需玻璃取样：仅当时间轨可见或流式追尾胶囊可见时挂载，常态 0 离屏重绘开销。
+        val railGlassBackdrop = if ((tickRail != null && tickRailVisible) || streamingJumpVisible) {
+            rememberVoiceGlassBackdrop()
+        } else {
+            null
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -767,6 +812,11 @@ internal fun AgentChatScaffold(
                         if (composerFocused) hideChatInputIme(focusManager, keyboard, view)
                     }
                 },
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .captureGlassBackdrop(railGlassBackdrop),
         ) {
         if (!hasMessages) {
             EmptyChatState(
@@ -818,28 +868,47 @@ internal fun AgentChatScaffold(
                     .fillMaxSize(),
             )
         }
-        // Eta Mod：轮次刻度轨改为纵向，浮在对话记录右侧、垂直居中。
-        // 气泡必须渲染在轨的 Box 之外会遮蔽的位置：这里放在轨左侧，随轨一起淡入淡出。
+        }
+        // State 04：流式生成时用户上翻看历史消息，底部悬浮「生成中 · 回到最新 ↓」液态玻璃追尾胶囊。
+        if (onJumpToLatestTurn != null) {
+            StreamingJumpToBottomPill(
+                visible = streamingJumpVisible,
+                backdrop = railGlassBackdrop,
+                onClick = onJumpToLatestTurn,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomPadding + 14.dp),
+            )
+        }
+        // 方案 A + C 液态玻璃游标胶囊时间轨 + 跟手富预览卡，浮在对话记录右侧、垂直安全区内。
         if (tickRail != null) {
+            val bubbleBias by animateFloatAsState(
+                targetValue = ((tickBubbleYFraction - 0.5f) * 1.45f).coerceIn(-0.78f, 0.78f),
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.88f),
+                label = "turnTickBubbleBias",
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = topBarInset + 8.dp, bottom = 8.dp)
-                    .padding(end = 2.dp),
+                    .padding(top = topBarInset + 10.dp, bottom = bottomPadding + 16.dp)
+                    .padding(end = 6.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 if (tickRailVisible) {
                     tickBubble?.let { bubble ->
                         TurnTickBubble(
                             tick = bubble,
+                            totalTurns = turnTicks.size,
+                            backdrop = railGlassBackdrop,
+                            onOpenOutline = onOpenTickOutline,
                             modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = TurnTickRailWidth + 8.dp),
+                                .align(BiasAlignment(horizontalBias = 1f, verticalBias = bubbleBias))
+                                .padding(end = TurnTickRailWidth + 10.dp),
                         )
                     }
                 }
-                tickRail()
+                tickRail(railGlassBackdrop)
             }
         }
         }
