@@ -34,19 +34,19 @@ class InteractiveModePreferenceTest {
 
     private fun drainMain() = shadowOf(Looper.getMainLooper()).idle()
 
-    @Test fun absentIndependentKeyDefaultsFalseForEveryLocationWithoutWritingOrMigrating() {
+    @Test fun absentIndependentKeyDefaultsTrueForEveryLocationWithoutWritingOrMigrating() {
         AgentTaskSurfaceMode.entries.forEach { mode ->
             val prefs = preferences()
             prefs.edit().putString(surfaceKey, mode.wire).putString("unrelated", "preserved").commit()
             val before = prefs.all.toMap()
             val editsBefore = prefs.editCount
             val preference = InteractiveModePreference(prefs)
-            assertFalse(preference.enabled)
-            assertFalse(InteractiveModePreference.read(prefs))
+            assertTrue(preference.enabled)
+            assertTrue(InteractiveModePreference.read(prefs))
             val observed = mutableListOf<Boolean>()
             val observation = preference.observe(observed::add)
             drainMain()
-            assertEquals(listOf(false), observed)
+            assertEquals(listOf(true), observed)
             observation.close()
             assertEquals(before, prefs.all)
             assertEquals(editsBefore, prefs.editCount)
@@ -54,7 +54,7 @@ class InteractiveModePreferenceTest {
             assertFalse(prefs.contains(AgentTaskSurface.ASK_MIGRATION_KEY))
         }
         val empty = preferences()
-        val observation = InteractiveModePreference(empty).observe { assertFalse(it) }
+        val observation = InteractiveModePreference(empty).observe { assertTrue(it) }
         drainMain()
         observation.close()
         assertTrue(empty.all.isEmpty())
@@ -94,7 +94,7 @@ class InteractiveModePreferenceTest {
             val observed = mutableListOf<Boolean>()
             val observation = preference.observe(observed::add)
             drainMain()
-            listOf(true, false, true, false).forEach { enabled ->
+            listOf(false, true, false, true).forEach { enabled ->
                 preference.setEnabled(enabled)
                 drainMain()
                 assertEquals(enabled, observed.last())
@@ -102,7 +102,7 @@ class InteractiveModePreferenceTest {
                 assertEquals(enabled, InteractiveModePreference.read(prefs))
                 assertEquals(otherValues, prefs.all.filterKeys { it != key })
             }
-            assertEquals(listOf(false, true, false, true, false), observed)
+            assertEquals(listOf(true, false, true, false, true), observed)
             observation.close()
         }
     }
@@ -133,52 +133,51 @@ class InteractiveModePreferenceTest {
         val observed = mutableListOf<Boolean>()
         val observation = InteractiveModePreference(prefs).observe(observed::add)
         drainMain()
-        prefs.edit().putBoolean(key, true).commit()
-        drainMain()
-        assertTrue(observed.last())
-        assertTrue(InteractiveModePreference.read(prefs))
-        prefs.edit().remove(key).commit()
+        prefs.edit().putBoolean(key, false).commit()
         drainMain()
         assertFalse(observed.last())
         assertFalse(InteractiveModePreference.read(prefs))
-        prefs.edit().putBoolean(key, true).commit()
+        prefs.edit().remove(key).commit()
+        drainMain()
+        assertTrue(observed.last())
+        assertTrue(InteractiveModePreference.read(prefs))
+        prefs.edit().putBoolean(key, false).commit()
         drainMain()
         prefs.edit().clear().commit()
         prefs.notifyChanged(null) // Android R+ clear/restore can notify with a null key.
         drainMain()
-        assertFalse(observed.last())
-        assertFalse(InteractiveModePreference.read(prefs))
+        assertTrue(observed.last())
+        assertTrue(InteractiveModePreference.read(prefs))
         observation.close()
     }
 
-    @Test fun corruptBooleanAndUnavailableStorageFailClosedWithoutRepairWrites() {
+    @Test fun corruptBooleanAndUnavailableStorageDefaultEnabledWithoutRepairWrites() {
         val prefs = preferences()
         prefs.edit().putString(surfaceKey, AgentTaskSurfaceMode.ASK.wire).putString(key, "not-a-boolean").commit()
         val before = prefs.all.toMap()
         val editsBefore = prefs.editCount
         val observed = mutableListOf<Boolean>()
         val preference = InteractiveModePreference(prefs)
-        assertFalse(preference.enabled)
-        assertFalse(InteractiveModePreference.read(prefs))
+        assertTrue(preference.enabled)
+        assertTrue(InteractiveModePreference.read(prefs))
         val observation = preference.observe(observed::add)
         drainMain()
-        assertEquals(listOf(false), observed)
+        assertEquals(listOf(true), observed)
         observation.close()
         assertEquals(before, prefs.all)
         assertEquals(editsBefore, prefs.editCount)
-        // A deliberate user toggle may replace the bad bool, but never the location.
-        preference.setEnabled(true)
-        assertTrue(preference.enabled)
+        preference.setEnabled(false)
+        assertFalse(preference.enabled)
         assertEquals(AgentTaskSurfaceMode.ASK.wire, prefs.getString(surfaceKey, null))
 
         val unavailable = InteractiveModePreference(null)
         val missingValues = mutableListOf<Boolean>()
         val missingObservation = unavailable.observe(missingValues::add)
-        unavailable.setEnabled(true)
+        unavailable.setEnabled(false)
         drainMain()
-        assertFalse(unavailable.enabled)
-        assertFalse(InteractiveModePreference.read(null))
-        assertEquals(listOf(false), missingValues)
+        assertTrue(unavailable.enabled)
+        assertTrue(InteractiveModePreference.read(null))
+        assertEquals(listOf(true), missingValues)
         missingObservation.close()
     }
 
@@ -192,28 +191,28 @@ class InteractiveModePreferenceTest {
         }
         drainMain()
         onWorker {
-            prefs.edit().putBoolean(key, true).commit()
-            prefs.notifyChanged(key)
             prefs.edit().putBoolean(key, false).commit()
             prefs.notifyChanged(key)
+            prefs.edit().putBoolean(key, true).commit()
+            prefs.notifyChanged(key)
         }
-        assertEquals(listOf(false), observed)
+        assertEquals(listOf(true), observed)
         drainMain()
-        assertTrue(observed.all { !it })
+        assertTrue(observed.all { it })
         assertTrue(callbackLoopers.all { it == Looper.getMainLooper() })
-        assertFalse(InteractiveModePreference.read(prefs))
+        assertTrue(InteractiveModePreference.read(prefs))
         observation.close()
     }
 
     @Test fun registrationRereadsAndCloseUnregistersOnceSuppressingQueuedAndLateCallbacks() {
         val prefs = preferences()
         val preference = InteractiveModePreference(prefs)
-        assertFalse(preference.enabled)
-        prefs.afterRegister = { prefs.edit().putBoolean(key, true).commit() }
+        assertTrue(preference.enabled)
+        prefs.afterRegister = { prefs.edit().putBoolean(key, false).commit() }
         val observed = mutableListOf<Boolean>()
         val observation = preference.observe(observed::add)
         drainMain()
-        assertTrue(observed.last())
+        assertFalse(observed.last())
         assertEquals(1, prefs.listeners.size)
         val oldListener = prefs.listeners.single()
         onWorker { oldListener.onSharedPreferenceChanged(prefs, key) }
@@ -222,7 +221,7 @@ class InteractiveModePreferenceTest {
         assertEquals(0, prefs.listeners.size)
         assertEquals(1, prefs.unregisterCount)
         val before = observed.toList()
-        prefs.edit().putBoolean(key, false).commit()
+        prefs.edit().putBoolean(key, true).commit()
         onWorker { oldListener.onSharedPreferenceChanged(prefs, key) }
         drainMain()
         assertEquals(before, observed)
@@ -230,7 +229,7 @@ class InteractiveModePreferenceTest {
         val reopened = mutableListOf<Boolean>()
         val nextObservation = InteractiveModePreference(prefs).observe(reopened::add)
         drainMain()
-        assertEquals(listOf(false), reopened)
+        assertEquals(listOf(true), reopened)
         nextObservation.close()
     }
 

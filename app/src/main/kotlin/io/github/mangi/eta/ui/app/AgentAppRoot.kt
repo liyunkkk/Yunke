@@ -496,6 +496,7 @@ internal fun AgentAppRoot(
             onDismissConversationPane = { conversationPaneOpen = false },
             onSearchConversations = { query -> agentState.updateSearchQuery(query) },
             onNewConversation = { createConversation() },
+            onOpenWorkbench = { pushRoute(AppRoute.SessionWorkbench) },
             onOpenTerminal = { pushRoute(AppRoute.Terminal) },
             onOpenBrowser = { pushRoute(AppRoute.Browser) },
             onOpenWorkspace = { pushRoute(AppRoute.Workspace) },
@@ -998,6 +999,34 @@ internal fun AgentAppRoot(
             }
             entry<AppRoute.Workspace>(swipeDismiss = swipeDismiss) {
                 WorkspaceScreen(onBack = ::popRoute)
+            }
+            entry<AppRoute.SessionWorkbench>(swipeDismiss = swipeDismiss) {
+                val selectedConversationId = agentState.conversationPaneState.selectedConversationId
+                val conversationTitle = selectedConversationId?.let { id ->
+                    agentState.conversationPaneState.conversations.find { it.id == id }?.title
+                }.orEmpty().ifBlank { context.getString(R.string.app_name) }
+                io.github.mangi.eta.ui.screens.workbench.SessionWorkbenchScreen(
+                    conversationId = selectedConversationId,
+                    conversationTitle = conversationTitle,
+                    messages = agentState.homeState.messages,
+                    subAgents = shellHomeState.childStatusRoster,
+                    onBack = ::popRoute,
+                    onOpenBrowser = { pushRoute(AppRoute.Browser) },
+                    onOpenTerminal = { pushRoute(AppRoute.Terminal) },
+                    onOpenWorkspaceScreen = { pushRoute(AppRoute.Workspace) },
+                    onJumpToMessage = { messageId ->
+                        agentState.openHistorySearchHit(
+                            io.github.mangi.eta.ui.model.MessageSearchHit(
+                                conversationId = selectedConversationId.orEmpty(),
+                                conversationTitle = conversationTitle,
+                                messageId = messageId,
+                                snippet = "",
+                                roleLabel = "",
+                            ),
+                        )
+                        popRoute()
+                    },
+                )
             }
             entry<AppRoute.UsageStats>(swipeDismiss = swipeDismiss) {
                 UsageStatsScreen(onBack = ::popRoute)

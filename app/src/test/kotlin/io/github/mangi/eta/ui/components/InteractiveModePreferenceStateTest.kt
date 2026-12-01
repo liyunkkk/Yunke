@@ -41,57 +41,57 @@ class InteractiveModePreferenceStateTest {
                 Text(if (enabled) "enabled" else "disabled")
             }
         }
-        // ASK does not determine the switch, and composition must not initialize it.
-        compose.onNodeWithText("disabled").assertIsDisplayed()
+        // Absent key defaults globally enabled without writing or touching location.
+        compose.onNodeWithText("enabled").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, first.listeners.size)
             assertFalse(first.contains(InteractiveModePreference.PREF_KEY))
             assertEquals(AgentTaskSurfaceMode.ASK.wire, first.getString(AgentTaskSurface.PREF_KEY, null))
-            selected.value.setEnabled(true)
-            assertTrue(InteractiveModePreference.read(first))
+            selected.value.setEnabled(false)
+            assertFalse(InteractiveModePreference.read(first))
         }
-        compose.onNodeWithText("enabled").assertIsDisplayed()
+        compose.onNodeWithText("disabled").assertIsDisplayed()
         // Reusing a composition slot with a different preference must release the old observer.
         compose.runOnIdle { selected.value = InteractiveModePreference(second) }
-        compose.onNodeWithText("disabled").assertIsDisplayed()
+        compose.onNodeWithText("enabled").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(0, first.listeners.size)
             assertEquals(1, second.listeners.size)
             assertEquals(AgentTaskSurfaceMode.ASK.wire, first.getString(AgentTaskSurface.PREF_KEY, null))
             assertEquals(AgentTaskSurfaceMode.BACKGROUND.wire, second.getString(AgentTaskSurface.PREF_KEY, null))
-            second.edit().putBoolean(InteractiveModePreference.PREF_KEY, true).commit()
-        }
-        compose.onNodeWithText("enabled").assertIsDisplayed()
-        AgentTaskSurfaceMode.entries.forEach { mode ->
-            compose.runOnIdle { second.edit().putString(AgentTaskSurface.PREF_KEY, mode.wire).commit() }
-            compose.onNodeWithText("enabled").assertIsDisplayed()
-            compose.runOnIdle { assertTrue(InteractiveModePreference.read(second)) }
-        }
-        compose.runOnIdle { visible.value = false }
-        compose.onNodeWithText("enabled").assertDoesNotExist()
-        compose.runOnIdle {
-            assertEquals(0, second.listeners.size)
             second.edit().putBoolean(InteractiveModePreference.PREF_KEY, false).commit()
         }
+        compose.onNodeWithText("disabled").assertIsDisplayed()
+        AgentTaskSurfaceMode.entries.forEach { mode ->
+            compose.runOnIdle { second.edit().putString(AgentTaskSurface.PREF_KEY, mode.wire).commit() }
+            compose.onNodeWithText("disabled").assertIsDisplayed()
+            compose.runOnIdle { assertFalse(InteractiveModePreference.read(second)) }
+        }
+        compose.runOnIdle { visible.value = false }
         compose.onNodeWithText("disabled").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, second.listeners.size)
+            second.edit().putBoolean(InteractiveModePreference.PREF_KEY, true).commit()
+        }
+        compose.onNodeWithText("enabled").assertDoesNotExist()
         // Re-entry must cold-read the independent key rather than the disposed UI snapshot.
         compose.runOnIdle { visible.value = true }
-        compose.onNodeWithText("disabled").assertIsDisplayed()
+        compose.onNodeWithText("enabled").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, second.listeners.size)
             assertEquals(AgentTaskSurfaceMode.BACKGROUND.wire, second.getString(AgentTaskSurface.PREF_KEY, null))
-            assertFalse(InteractiveModePreference(second).enabled)
-            second.edit().putBoolean(InteractiveModePreference.PREF_KEY, true).commit()
+            assertTrue(InteractiveModePreference(second).enabled)
+            second.edit().putBoolean(InteractiveModePreference.PREF_KEY, false).commit()
+        }
+        compose.onNodeWithText("disabled").assertIsDisplayed()
+        compose.runOnIdle { second.edit().remove(InteractiveModePreference.PREF_KEY).commit() }
+        compose.onNodeWithText("enabled").assertIsDisplayed()
+        compose.runOnIdle {
+            // A bad stored type falls back to global default ON.
+            second.edit().putString(InteractiveModePreference.PREF_KEY, "invalid").commit()
+            assertTrue(InteractiveModePreference.read(second))
         }
         compose.onNodeWithText("enabled").assertIsDisplayed()
-        compose.runOnIdle { second.edit().remove(InteractiveModePreference.PREF_KEY).commit() }
-        compose.onNodeWithText("disabled").assertIsDisplayed()
-        compose.runOnIdle {
-            // A bad stored type fails closed for both a cold read and an already-mounted observer.
-            second.edit().putString(InteractiveModePreference.PREF_KEY, "invalid").commit()
-            assertFalse(InteractiveModePreference.read(second))
-        }
-        compose.onNodeWithText("disabled").assertIsDisplayed()
         compose.runOnIdle { visible.value = false }
         compose.runOnIdle {
             assertEquals(0, second.listeners.size)

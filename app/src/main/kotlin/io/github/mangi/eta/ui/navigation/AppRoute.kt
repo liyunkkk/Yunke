@@ -113,6 +113,9 @@ sealed interface AppRoute : NavKey {
     data object Workspace : AppRoute
 
     @Serializable
+    data object SessionWorkbench : AppRoute
+
+    @Serializable
     data class LinuxFiles(val distribution: String) : AppRoute
 
     @Serializable

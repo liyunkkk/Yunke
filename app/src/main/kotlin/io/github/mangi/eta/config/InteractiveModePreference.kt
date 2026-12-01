@@ -33,8 +33,10 @@ internal class InteractiveModePreference(
         }
     }
     companion object {
-        const val PREF_KEY = "interactive_mode"
+        const val PREF_KEY = "interactive_mode_v2"
+        const val DEFAULT_ENABLED = true
         fun read(preferences: SharedPreferences? = Prefs.localAgentPreferences()): Boolean =
-            runCatching { preferences?.getBoolean(PREF_KEY, false) ?: false }.getOrDefault(false)
+            runCatching { preferences?.getBoolean(PREF_KEY, DEFAULT_ENABLED) ?: DEFAULT_ENABLED }
+                .getOrDefault(DEFAULT_ENABLED)
     }
 }

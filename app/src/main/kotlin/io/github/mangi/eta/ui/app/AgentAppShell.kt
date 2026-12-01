@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
 import io.github.mangi.eta.ui.icons.MenuLines
-import androidx.compose.material.icons.rounded.MoreVert
+import io.github.mangi.eta.ui.icons.NewChatComposeIcon
+import io.github.mangi.eta.ui.icons.SessionWorkbenchIcon
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -106,6 +107,7 @@ internal fun AgentAppShell(
     onDismissConversationPane: () -> Unit,
     onSearchConversations: (String) -> Unit,
     onNewConversation: () -> Unit,
+    onOpenWorkbench: () -> Unit = {},
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenWorkspace: () -> Unit,
@@ -241,19 +243,12 @@ internal fun AgentAppShell(
                                         )
                                     }
                                 }
-                                TopBarOverflowMenu(
+                                HomeTopBarActionButtons(
                                     onNewConversation = onNewConversation,
-                                    onOpenTerminal = onOpenTerminal,
-                                    onOpenBrowser = onOpenBrowser,
-                                    onOpenWorkspace = onOpenWorkspace,
-                                    autoCompressEnabled = autoCompressEnabled,
-                                    isCompressingContext = isCompressingContext,
-                                    onToggleAutoCompress = onToggleAutoCompress,
-                                    onCompressConversation = onCompressConversation,
-                                    onSearchHistory = onSearchHistory,
-                                    onOpenHistoryHit = onOpenHistoryHit,
-                                    tokenUsage = tokenUsage,
-                                    subAgentStatuses = subAgentStatuses,
+                                    onOpenWorkbench = onOpenWorkbench,
+                                    isCoui = true,
+                                    couiDark = couiDark,
+                                    couiPageColors = couiPageColors,
                                 )
                             }
                         }
@@ -321,6 +316,7 @@ internal fun AgentAppShell(
                                 onBack = onBack,
                                 onOpenConversationPane = onOpenConversationPane,
                                 onNewConversation = onNewConversation,
+                                onOpenWorkbench = onOpenWorkbench,
                                 onOpenTerminal = onOpenTerminal,
                                 onOpenBrowser = onOpenBrowser,
                                 onOpenWorkspace = onOpenWorkspace,
@@ -411,6 +407,7 @@ private fun AgentTopBar(
     onBack: () -> Unit,
     onOpenConversationPane: () -> Unit,
     onNewConversation: () -> Unit,
+    onOpenWorkbench: () -> Unit = {},
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenWorkspace: () -> Unit,
@@ -470,19 +467,10 @@ private fun AgentTopBar(
                     )
                 }
             }
-            TopBarOverflowMenu(
+            HomeTopBarActionButtons(
                 onNewConversation = onNewConversation,
-                onOpenTerminal = onOpenTerminal,
-                onOpenBrowser = onOpenBrowser,
-                onOpenWorkspace = onOpenWorkspace,
-                autoCompressEnabled = autoCompressEnabled,
-                isCompressingContext = isCompressingContext,
-                onToggleAutoCompress = onToggleAutoCompress,
-                onCompressConversation = onCompressConversation,
-                onSearchHistory = onSearchHistory,
-                onOpenHistoryHit = onOpenHistoryHit,
-                tokenUsage = tokenUsage,
-                subAgentStatuses = subAgentStatuses,
+                onOpenWorkbench = onOpenWorkbench,
+                isCoui = false,
             )
         }
     }
@@ -502,6 +490,86 @@ private fun AgentTopBar(
             navigationIcon = navigationIcon,
             actions = actions,
         )
+    }
+}
+
+@Composable
+private fun HomeTopBarActionButtons(
+    onNewConversation: () -> Unit,
+    onOpenWorkbench: () -> Unit,
+    isCoui: Boolean,
+    couiDark: Boolean = false,
+    couiPageColors: com.itos.coui.layout.CouiPageColors = CouiPageDefaults.themeColors(couiDark),
+) {
+    val view = LocalView.current
+    if (isCoui) {
+        CouiTopAppBarIconButton(
+            icon = NewChatComposeIcon,
+            contentDescription = stringResource(R.string.action_new_conversation),
+            onClick = {
+                TouchHaptics.click(view)
+                onNewConversation()
+            },
+            modifier = Modifier.testTag("home-top-bar-new-conversation"),
+            iconSize = 20.dp,
+            dark = couiDark,
+            colors = couiPageColors,
+        )
+        CouiTopAppBarIconButton(
+            icon = SessionWorkbenchIcon,
+            contentDescription = stringResource(R.string.action_session_workbench),
+            onClick = {
+                TouchHaptics.click(view)
+                onOpenWorkbench()
+            },
+            modifier = Modifier.testTag("home-top-bar-workbench"),
+            iconSize = 20.dp,
+            dark = couiDark,
+            colors = couiPageColors,
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .testTag("home-top-bar-new-conversation")
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        TouchHaptics.click(view)
+                        onNewConversation()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = NewChatComposeIcon,
+                contentDescription = stringResource(R.string.action_new_conversation),
+                modifier = Modifier.size(21.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .testTag("home-top-bar-workbench")
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        TouchHaptics.click(view)
+                        onOpenWorkbench()
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = SessionWorkbenchIcon,
+                contentDescription = stringResource(R.string.action_session_workbench),
+                modifier = Modifier.size(21.dp),
+            )
+        }
     }
 }
 
@@ -600,6 +668,7 @@ private fun titleForRoute(route: AppRoute?, currentConversationTitle: String? = 
     is AppRoute.Memory -> stringResource(R.string.route_memory)
     is AppRoute.LinuxEnvironment -> stringResource(R.string.route_linux_environment)
     is AppRoute.Workspace -> stringResource(R.string.capability_workspace)
+    is AppRoute.SessionWorkbench -> stringResource(R.string.action_session_workbench)
     is AppRoute.SharedFolders -> stringResource(R.string.route_shared_folders)
     is AppRoute.LinuxFiles -> stringResource(R.string.route_linux_files)
     is AppRoute.ModelProviders -> stringResource(R.string.route_model_providers)

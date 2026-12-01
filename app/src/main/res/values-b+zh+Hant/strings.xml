@@ -28,6 +28,7 @@
   <string name="action_reinstall">重新安裝</string>
   <string name="action_settings">設定</string>
   <string name="action_new_conversation">新增對話</string>
+  <string name="action_session_workbench">會話工作台</string>
   <string name="action_conversation_history">對話記錄</string>
   <string name="action_more">更多選項</string>
   <string name="action_open_terminal">開啟終端機</string>
