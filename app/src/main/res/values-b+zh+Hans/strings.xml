@@ -6,6 +6,7 @@
   <string name="agent_accessibility_description">读取屏幕内容并执行点击、滑动、文字输入等操作，协助 Agent 完成任务。</string>
   <string name="notification_history_service_label">YUNKe 通知历史</string>
   <string name="voice_interaction_service_label">YUNKe 系统助手</string>
+  <string name="voice_overlay_foreground_notice">浮窗正在运行，可随时唤起</string>
   <string name="recognition_service_label">YUNKe 语音识别</string>
   <string name="action_back">返回</string>
   <string name="action_cancel">取消</string>

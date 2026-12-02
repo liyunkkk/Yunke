@@ -47,7 +47,21 @@ class EtaVoiceInteractionService : VoiceInteractionService() {
 class EtaVoiceAssistActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        EtaVoiceInteractionService.requestSession()
+        // 外部显式带 ENTRY_MODE（voice / input）时直接落到浮窗对应入口态；
+        // 不带参数时保持原有语义：走系统语音交互 session。
+        val entryMode = EtaAssistantOverlayService.normalizeEntryMode(
+            intent?.getStringExtra(EtaAssistantOverlayService.EXTRA_ENTRY_MODE),
+        )
+        if (entryMode != null) {
+            EtaAssistantOverlayService.requestWake(
+                context = this,
+                entryMode = entryMode,
+                softInput = intent?.getBooleanExtra(EtaAssistantOverlayService.EXTRA_SOFT_INPUT, false) == true,
+                conversationKey = intent?.getStringExtra(EtaAssistantOverlayService.EXTRA_CONVERSATION_KEY),
+            )
+        } else {
+            EtaVoiceInteractionService.requestSession()
+        }
         finish()
     }
 }

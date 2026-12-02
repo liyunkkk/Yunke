@@ -271,7 +271,23 @@
 
         <service
             android:name=".agent.voice.EtaAssistantOverlayService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-triggered assistant overlay: voice or typing entry panel over the current app" />
+        </service>
+
+        <!-- 外部自动化（ShortX / Tasker / adb / 一键指令）唤起浮窗的公开入口。
+             浮窗服务本身不导出，参数白名单校验后由这里转发，避免任意应用拉起覆盖层。 -->
+        <receiver
+            android:name=".agent.voice.EtaAssistantWakeReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="io.github.mangi.eta.agent.voice.WAKE" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".agent.translation.ScreenTranslationOverlayService"

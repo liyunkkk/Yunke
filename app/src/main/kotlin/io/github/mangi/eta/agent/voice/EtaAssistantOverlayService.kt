@@ -2,11 +2,15 @@ package io.github.mangi.eta.agent.voice
 
 import android.app.Service
 import android.app.ActivityOptions
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -141,6 +145,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         get() = "eta_assistant_${currentConversationId ?: "transient"}"
 
     private var windowManager: WindowManager? = null
+    // 前台化状态：外部自动化在 App 处于后台时只能经 startForegroundService 拉起，
+    // 因此服务必须在 onCreate / onStartCommand 里同步完成一次 startForeground。
+    private var foregroundActive = false
+    private var foregroundRejected = false
     private var windowView: ComposeView? = null
     private var windowParams: WindowManager.LayoutParams? = null
     private var detachingWindowView: View? = null
@@ -177,6 +185,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onCreate() {
         super.onCreate()
         activeService = this
+        // 必须尽早前台化：外部自动化在 App 处于后台时通过 startForegroundService 拉起本服务，
+        // 系统要求 5 秒内出现通知，否则抛 ForegroundServiceDidNotStartInTimeException 并杀进程。
+        ensureForeground()
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
@@ -184,8 +195,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForeground()
         // 每次唤起都刷新：带参数则按参数进态，不带参数置 null 走默认语义。
-        pendingEntryMode = intent?.getStringExtra(EXTRA_ENTRY_MODE)
+        // ENTRY_MODE 只接受 voice / input 两个白名单值，其余一律按"未指定"处理。
+        pendingEntryMode = normalizeEntryMode(intent?.getStringExtra(EXTRA_ENTRY_MODE))
         pendingSoftInput = intent?.getBooleanExtra(EXTRA_SOFT_INPUT, false) == true
         when (intent?.action) {
             ACTION_SHOW -> showEntry()
@@ -221,20 +234,40 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             stopSelf()
             return
         }
+        // 外部显式指定的入口态（ENTRY_MODE / SOFT_INPUT）每次唤起都必须生效：
+        // 面板已经挂在屏幕上时（刚唤起的合并窗、或任务仍在后台跑）只做原位软切换，
+        // 既不能把这次的 mode 静默丢弃，也不能留在字段里污染下一次无关的唤起。
+        if ((pendingEntryMode != null || pendingSoftInput) &&
+            applyExplicitEntryMode(pendingEntryMode, pendingSoftInput)
+        ) {
+            pendingEntryMode = null
+            pendingSoftInput = false
+            return
+        }
         // 长按电源键的按下/松开或双路派发可能跨越 1s 去重窗后再次到达，
         // 浮窗仍处于刚唤起的初始空闲态时直接合并，避免重建窗口重播入场光效。
         if (isFreshVisibleEntry()) {
+            pendingEntryMode = null
+            pendingSoftInput = false
             return
         }
         if (activeRunId != null) {
             // 任务仍在后台执行：重新唤起浮窗只把窗口加回来，不取消任务、不重置会话状态，
-            // 也不走 showKeyboard，避免把运行中的界面状态覆盖成可输入。
+            // 避免把运行中的界面状态覆盖成可输入。
             entryCaptureJob?.cancel()
             entryCaptureJob = null
             entryGeneration++
             if (windowView == null) {
                 hiddenForForegroundOperation = false
                 showWindow()
+            }
+            // 窗口刚补回来时同样要让显式入口态落地（例如运行中要求落到输入态）。
+            if (windowView != null &&
+                (pendingEntryMode != null || pendingSoftInput) &&
+                applyExplicitEntryMode(pendingEntryMode, pendingSoftInput)
+            ) {
+                pendingEntryMode = null
+                pendingSoftInput = false
             }
             return
         }
@@ -333,6 +366,70 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     },
                 )
                 presentEntry(generation)
+            }
+        }
+    }
+
+    /**
+     * 面板已在屏幕上时，把外部显式指定的入口态原位切换过去（不重建窗口、不取消在跑的任务）。
+     *
+     * @return true 表示本次唤起已经被这次软切换完全消费，调用方应停止后续重建流程。
+     */
+    private fun applyExplicitEntryMode(entryMode: String?, softInput: Boolean): Boolean {
+        if (windowView == null) return false
+        when (entryMode) {
+            // 明确的 input：无条件落到输入态并弹键盘，不再看录音权限、不再被语音态吞掉。
+            ENTRY_MODE_INPUT -> {
+                voiceNotice = null
+                entryInVoiceMode = false
+                showKeyboard()
+                return true
+            }
+            ENTRY_MODE_VOICE -> {
+                val hasAudio =
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (hasAudio) {
+                    entryInVoiceMode = true
+                    voiceNotice = null
+                    updateSoftInput(visible = false)
+                } else {
+                    voiceNotice = getString(R.string.voice_audio_permission)
+                    entryInVoiceMode = false
+                    showKeyboard()
+                }
+                return true
+            }
+        }
+        if (softInput) {
+            voiceNotice = null
+            entryInVoiceMode = false
+            showKeyboard()
+            return true
+        }
+        return false
+    }
+
+    /**
+     * 前台化本服务。App 处于后台时（外部自动化 / adb 唤起）系统只允许
+     * `startForegroundService`，而它要求服务在 5 秒内出现通知，否则直接杀进程。
+     * 这里用 IMPORTANCE_MIN 的静默常驻通知，不发声、不弹横幅、不使用户分心。
+     */
+    private fun ensureForeground() {
+        if (foregroundActive || foregroundRejected) return
+        val manager = getSystemService(NotificationManager::class.java)
+        if (manager != null) ensureWakeChannel(this, manager)
+        try {
+            startForeground(
+                WAKE_NOTIFICATION_ID,
+                wakeNotification(this),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+            foregroundActive = true
+        } catch (failure: RuntimeException) {
+            // 缺少通知权限等情况不应让浮窗整体不可用，退化为普通后台服务继续工作。
+            foregroundRejected = true
+            AndroidAgentLogger.warnThrottled("eta_assistant_overlay_foreground_failed") {
+                "Eta assistant overlay foreground failed: type=${failure.javaClass.simpleName}"
             }
         }
     }
@@ -1019,6 +1116,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 if (activeRunId != runId) return@withContext false
                 activeRunId = null
                 runJob = null
+                // 任务结束后面板若已隐藏，就不再需要前台常驻；面板还开着则继续保持。
+                syncForegroundState()
                 if (result.ok) {
                     conversationHistory = conversationHistory +
                         AgentModelClient.buildUserHistoryMessage(runtimePrompt, runImages) +
@@ -1879,6 +1978,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             windowParams = null
             windowManager = null
             onComplete?.invoke(true)
+            syncForegroundState()
             return
         }
 
@@ -1925,6 +2025,18 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val callbacks = windowDetachCallbacks.toList()
         windowDetachCallbacks.clear()
         callbacks.forEach { callback -> callback(success) }
+        syncForegroundState()
+    }
+
+    /**
+     * 只在「确实需要后台存活」时保持前台态：面板可见，或任务仍在后台执行。
+     * 两者都不成立时立刻撤销常驻通知，避免用户离开浮窗后状态栏一直挂着一条提示。
+     */
+    private fun syncForegroundState() {
+        if (!foregroundActive) return
+        if (windowView != null || detachingWindowView != null || activeRunId != null) return
+        foregroundActive = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
     }
 
     /**
@@ -2032,10 +2144,53 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         private const val SYNTHETIC_RUNTIME_FAILED = "eta_status:runtime_failed"
         private const val FOREGROUND_DISMISS_TIMEOUT_MS = 2_000L
         internal const val FRESH_ENTRY_COALESCE_WINDOW_MS = 5_000L
+        private const val WAKE_CHANNEL = "eta_assistant_overlay_wake"
+        private const val WAKE_NOTIFICATION_ID = 0x45544F
         private val mainHandler = Handler(Looper.getMainLooper())
 
         @Volatile
         private var activeService: EtaAssistantOverlayService? = null
+
+        /** 只接受 voice / input 两个白名单值，其余（含大小写、空白差异）一律视为未指定。 */
+        internal fun normalizeEntryMode(raw: String?): String? =
+            when (raw?.trim()?.lowercase()) {
+                ENTRY_MODE_VOICE -> ENTRY_MODE_VOICE
+                ENTRY_MODE_INPUT -> ENTRY_MODE_INPUT
+                else -> null
+            }
+
+        private fun ensureWakeChannel(context: Context, manager: NotificationManager) {
+            if (manager.getNotificationChannel(WAKE_CHANNEL) != null) return
+            val channel = NotificationChannel(
+                WAKE_CHANNEL,
+                context.getString(R.string.voice_interaction_service_label),
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
+            }
+            manager.createNotificationChannel(channel)
+        }
+
+        private fun wakeNotification(context: Context): Notification {
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                HANDOFF_REQUEST_CODE,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            return Notification.Builder(context, WAKE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(context.getString(R.string.voice_interaction_service_label))
+                .setContentText(context.getString(R.string.voice_overlay_foreground_notice))
+                .setContentIntent(contentIntent)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .build()
+        }
 
         fun hasFreshVisibleEntry(nowUptimeMs: Long = SystemClock.uptimeMillis()): Boolean =
             activeService?.isFreshVisibleEntry(nowUptimeMs) == true
@@ -2102,11 +2257,47 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
 
         fun show(context: Context, softInput: Boolean = false) {
-            context.applicationContext.startService(
-                Intent(context.applicationContext, EtaAssistantOverlayService::class.java)
-                    .setAction(ACTION_SHOW)
-                    .apply { if (softInput) putExtra(EXTRA_SOFT_INPUT, true) },
-            )
+            requestWake(context = context, softInput = softInput)
+        }
+
+        /**
+         * 统一的外部唤起通道。
+         *
+         * Android 8+ 在 App 处于后台时只允许 `startForegroundService`，因此这里不再直接用
+         * `startService`：服务在 onCreate/onStartCommand 会同步完成一次 `startForeground`，
+         * 既满足系统的 5 秒通知要求，也让 ShortX / Tasker / adb 在任意时刻都能拉起浮窗。
+         *
+         * @param entryMode 只接受 [ENTRY_MODE_VOICE] / [ENTRY_MODE_INPUT]，其他值按未指定处理。
+         */
+        fun requestWake(
+            context: Context,
+            entryMode: String? = null,
+            softInput: Boolean = false,
+            conversationKey: String? = null,
+        ) {
+            val app = context.applicationContext
+            val intent = Intent(app, EtaAssistantOverlayService::class.java)
+                .setAction(ACTION_SHOW)
+                .apply {
+                    if (softInput) putExtra(EXTRA_SOFT_INPUT, true)
+                    normalizeEntryMode(entryMode)?.let { putExtra(EXTRA_ENTRY_MODE, it) }
+                    conversationKey?.takeIf { it.isNotBlank() }
+                        ?.let { putExtra(EXTRA_CONVERSATION_KEY, it) }
+                }
+            try {
+                // 已经确认前台化失败时不要再用 startForegroundService：
+                // 那样系统会在 5 秒后抛 ForegroundServiceDidNotStartInTimeException 直接杀掉进程。
+                if (activeService?.foregroundRejected == true) {
+                    app.startService(intent)
+                } else {
+                    app.startForegroundService(intent)
+                }
+            } catch (failure: RuntimeException) {
+                // 系统拒绝（后台启动配额、被厂商拦截）时只记日志：绝不让调用方崩溃。
+                AndroidAgentLogger.warnThrottled("eta_assistant_overlay_start_rejected") {
+                    "Eta assistant overlay start rejected: type=${failure.javaClass.simpleName}"
+                }
+            }
         }
 
         fun isServiceActive(): Boolean = activeService != null
