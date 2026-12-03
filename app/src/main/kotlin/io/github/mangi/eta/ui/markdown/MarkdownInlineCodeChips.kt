@@ -41,6 +41,7 @@ internal fun TextLayoutResult.inlineCodeChipBounds(
     verticalInset: Float,
 ): List<Rect> = buildList {
     val length = layoutInput.text.length
+    val textWidth = this@inlineCodeChipBounds.size.width.toFloat()
     for (range in ranges) {
         val start = range.start.coerceIn(0, length)
         val end = range.end.coerceIn(start, length)
@@ -52,7 +53,7 @@ internal fun TextLayoutResult.inlineCodeChipBounds(
             val glyphs = getPathForRange(first, last).getBounds()
             if (glyphs.width <= 0f) continue
             val left = (glyphs.left - horizontalPadding).coerceAtLeast(0f)
-            val right = (glyphs.right + horizontalPadding).coerceAtMost(size.width.toFloat())
+            val right = (glyphs.right + horizontalPadding).coerceAtMost(textWidth)
             val top = getLineTop(line)
             val bottom = getLineBottom(line)
             val inset = minOf(verticalInset, (bottom - top) * 0.2f)
