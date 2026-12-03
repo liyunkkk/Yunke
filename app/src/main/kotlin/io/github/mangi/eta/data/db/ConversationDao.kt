@@ -19,6 +19,16 @@ internal interface ConversationDao {
     )
     suspend fun conversations(): List<ConversationMetadata>
 
+    // Count raw rows, including message types the current UI does not recognize.
+    @Query("SELECT c.id FROM conversations c " +
+        "WHERE c.id GLOB 'conv-*' AND c.title = '' AND c.folder_id = '' " +
+        "AND c.is_pinned = 0 AND c.has_completion_marker = 0 " +
+        "AND c.history_json = '[]' AND c.applied_runtime_run_ids_json = '[]' " +
+        "AND NOT EXISTS (SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id) " +
+        "AND EXISTS (SELECT 1 FROM conversation_context_checkpoints k WHERE k.conversation_id = c.id " +
+        "AND k.history_json = '[]' AND length(k.cloud_usage_json) BETWEEN 1 AND 4096)")
+    suspend fun legacyEmptyConversationCandidates(): List<String>
+
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
             "applied_runtime_run_ids_json, created_at, updated_at, folder_id, is_pinned, has_completion_marker, " +

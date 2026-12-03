@@ -15,6 +15,8 @@ internal class AgentCompactionArchive(filesDir: File, sessionId: String) {
         .joinToString("") { "%02x".format(it.toInt() and 255) }
     private val root = File(filesDir, "context-history/$scope")
 
+    fun hasLocalArchive(): Boolean = root.exists()
+
     /** Include one verified ancestor so the next summary remains editable after another compaction. */
     fun savePreservingRevisionChain(history: List<AgentModelClient.ConversationMessage>): String =
         save(historyWithVerifiedRevisionAncestor(history))

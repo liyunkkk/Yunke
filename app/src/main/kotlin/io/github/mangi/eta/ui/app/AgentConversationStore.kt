@@ -8,6 +8,7 @@ import java.io.File
 import androidx.room.withTransaction
 import io.github.mangi.eta.ui.model.CloudUsageReceiptCodec
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentCompactionArchive
 import io.github.mangi.eta.agent.model.AgentContextCompactor
 import io.github.mangi.eta.agent.model.AgentTurnIdentity
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -70,6 +71,7 @@ internal object AgentConversationStore {
         val pinnedIds: Set<String> = emptySet(),
         val completionMarkerIds: Set<String> = emptySet(),
         val folders: List<ConversationFolderUi> = emptyList(),
+        val legacyEmptyPlaceholderIds: Set<String> = emptySet(),
     )
 
     private val saveMutex = Mutex()
@@ -264,7 +266,11 @@ internal object AgentConversationStore {
                             .mapIndexedNotNull { index, message -> message.toEntityOrNull(conversationId, index) }
                             .chunked(MESSAGE_LOAD_PAGE_SIZE)
                         for (page in pages) dao.insertMessages(page)
-                        writeConversationHistory(appContext, conversationId, state.history)
+                        // Empty imports have no local transcript. A metadata save must not give
+                        // them the same on-disk signature as a historical system placeholder.
+                        if (state.history.isNotEmpty() || conversationHistoryFile(appContext, conversationId).isFile) {
+                            writeConversationHistory(appContext, conversationId, state.history)
+                        }
                         val encodedHistory = encodeCheckpoint(state.history)
                         dao.insertContextCheckpoints(listOf(ConversationContextCheckpointEntity(
                             conversationId = conversationId,
@@ -568,6 +574,35 @@ internal object AgentConversationStore {
         return StableIdentityMigration(updated, renames)
     }
 
+    private val localConversationId = Regex("conv-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+    /** Historical eager-create rows were written with both an empty Room checkpoint and a
+     * local transcript. Empty imports or incomplete records alone are not enough evidence. */
+    private suspend fun legacyEmptyPlaceholderIds(
+        context: Context,
+        dao: ConversationDao,
+        conversations: List<ConversationMetadata>,
+    ): Set<String> {
+        val candidateIds = dao.legacyEmptyConversationCandidates().toHashSet()
+        if (candidateIds.isEmpty()) return emptySet()
+        val drafts = ConversationDrafts.preferences(context)
+        val hasArchiveDirectory = File(context.filesDir, "context-history").exists()
+        return buildSet {
+            for (row in conversations) {
+                val id = row.id
+                if (id !in candidateIds || !localConversationId.matches(id)) continue
+                if (ConversationDrafts.hasStoredDraft(drafts, id)) continue
+                if (hasArchiveDirectory && AgentCompactionArchive(context.filesDir, id).hasLocalArchive()) continue
+                val local = conversationHistoryFile(context, id)
+                val hasEmptyLocalTranscript = runCatching { local.isFile && local.length() == 2L && local.readText() == "[]" }
+                    .getOrDefault(false)
+                if (!hasEmptyLocalTranscript) continue
+                val expected = CloudUsageReceiptCodec.encode(id, row.providerId, row.modelId, "[]", null)
+                if (dao.contextCheckpoint(id)?.cloudUsageJson == expected) add(id)
+            }
+        }
+    }
+
     private suspend fun loadSnapshot(context: Context, selectedOnly: Boolean): Snapshot {
         val dao = EtaDatabase.get(context).conversationDao()
         val conversations = dao.conversations()
@@ -587,12 +622,13 @@ internal object AgentConversationStore {
         val updatedAt = mutableMapOf<String, Long>()
         val createdAt = mutableMapOf<String, Long>()
 
+        val legacyEmptyIds = legacyEmptyPlaceholderIds(context, dao, conversations)
         val selected = dao.state()?.selectedConversationId
-            ?.takeIf { id -> conversations.any { it.id == id } }
-            ?: conversations.first().id
+            ?.takeIf { id -> id !in legacyEmptyIds && conversations.any { it.id == id } }
+            ?: conversations.firstOrNull { it.id !in legacyEmptyIds }?.id
         conversations.forEach { conversation ->
             states[conversation.id] = loadConversationState(context, dao, conversation, !selectedOnly || conversation.id == selected)
-            titles[conversation.id] = conversation.title.takeUnless { it == LEGACY_UNNAMED_TITLE }.orEmpty()
+            titles[conversation.id] = conversation.title
             updatedAt[conversation.id] = conversation.updatedAt
             createdAt[conversation.id] = conversation.createdAt
         }
@@ -611,6 +647,7 @@ internal object AgentConversationStore {
             pinnedIds = conversations.filter { it.isPinned }.map { it.id }.toSet(),
             completionMarkerIds = conversations.filter { it.hasCompletionMarker }.map { it.id }.toSet(),
             folders = dao.folders().toUiFolders(),
+            legacyEmptyPlaceholderIds = legacyEmptyIds,
         )
     }
 
