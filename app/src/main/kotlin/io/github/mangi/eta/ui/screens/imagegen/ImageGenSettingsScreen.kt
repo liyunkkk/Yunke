@@ -199,12 +199,19 @@ internal fun ImageGenSettingsScreen(
         )
     }
 
-    val presetLabels = remember(presets) { presets.map { "${it.label} (${it.id})" } + "自定义模型 ID" }
+    val presetLabels = remember(presets) { presets.map { it.label } + "自定义模型 ID" }
     val selectedPresetIndex = remember(presets, currentModel) {
         presets.indexOfFirst { it.id == currentModel.trim() }.let { if (it >= 0) it else presets.size }
     }
+    val selectedPreset = presets.getOrNull(selectedPresetIndex)
+    val presetSummary = selectedPreset?.note ?: "手动填写服务商支持的生图模型 ID"
     val onSelectPreset: (Int) -> Unit = { idx ->
-        presets.getOrNull(idx)?.let { onModelChange(it.id) }
+        val preset = presets.getOrNull(idx)
+        if (preset != null) {
+            onModelChange(preset.id)
+        } else if (presets.any { it.id == currentModel.trim() }) {
+            onModelChange("")
+        }
     }
 
     val gallerySummary = if (store.galleryCount > 0) {
@@ -285,6 +292,7 @@ internal fun ImageGenSettingsScreen(
                 )
                 OverlayDropdownPreference(
                     title = "常用模型预设",
+                    summary = presetSummary,
                     items = presetLabels,
                     selectedIndex = selectedPresetIndex,
                     onSelectedIndexChange = onSelectPreset,
@@ -332,7 +340,7 @@ internal fun ImageGenSettingsScreen(
                         when (backend) {
                             ImageGenBackend.GEMINI -> {
                                 val endpointModes = listOf(GeminiEndpointMode.AI_STUDIO, GeminiEndpointMode.VERTEX_AI)
-                                val endpointLabels = listOf("Google AI Studio（Interactions API）", "Google Cloud Vertex AI")
+                                val endpointLabels = listOf("Google AI Studio", "Google Cloud Vertex AI")
                                 OverlayDropdownPreference(
                                     title = "接入平台",
                                     items = endpointLabels,

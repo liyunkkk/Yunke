@@ -258,12 +258,12 @@ internal class ImageGenSettingsStore(
 }
 
 internal fun ImageGenBackend.displayName(): String = when (this) {
-    ImageGenBackend.GEMINI -> "Google Gemini（Nano Banana）"
+    ImageGenBackend.GEMINI -> "Google Gemini"
     ImageGenBackend.OPENAI_COMPATIBLE -> "OpenAI 及兼容接口"
-    ImageGenBackend.XAI -> "xAI（Grok Imagine）"
-    ImageGenBackend.DOUBAO -> "豆包（火山方舟 Seedream）"
-    ImageGenBackend.QWEN -> "千问（阿里云百炼 Qwen-Image）"
-    ImageGenBackend.SILICONFLOW -> "硅基流动（SiliconFlow）"
+    ImageGenBackend.XAI -> "xAI Grok Imagine"
+    ImageGenBackend.DOUBAO -> "豆包 Seedream"
+    ImageGenBackend.QWEN -> "千问 Qwen-Image"
+    ImageGenBackend.SILICONFLOW -> "硅基流动"
 }
 
 internal fun ImageGenBackend.shortName(): String = when (this) {

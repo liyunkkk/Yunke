@@ -355,9 +355,10 @@ internal fun <T> CouiPopupPreference(
             BasicText(
                 text = value,
                 modifier = Modifier
-                    .widthIn(max = 162.dp)
+                    .widthIn(max = 180.dp)
                     .padding(start = 16.dp),
-                maxLines = 2,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 style = rememberCouiTextStyle(CouiTextKind.ItemValue).copy(
                     color = if (enabled) colors.summary else colors.disabled,
