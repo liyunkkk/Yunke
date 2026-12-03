@@ -21,6 +21,8 @@ import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.parser.LinkMap
 
+private val InlineCodeText = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.875.em)
+
 /**
  * 行内样式里随主题变化的部分。它在后台构建 AnnotatedString 时就要确定，
  * 因此作为解析输入的一部分：主题切换会让缓存失效并重建，而不是在绘制时逐段改色。
@@ -251,18 +253,14 @@ internal class MarkdownInlineBuilder(
     }
 
     private fun AnnotatedString.Builder.appendCode(code: String) {
-        withStyle(
-            SpanStyle(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 0.88.em,
-                background = style.codeBackground,
-            ),
-        ) {
-            // 前后半角空格让底色不贴着字形，读起来像一个独立的代码片段。
-            append(' ')
+        val start = length
+        withStyle(InlineCodeText) {
+            append('\u2009')
             append(code)
-            append(' ')
+            append('\u2009')
         }
+        // Keep it in the paragraph's text layout and selection; the renderer paints the well.
+        if (code.isNotEmpty()) addStringAnnotation(DOCUMENT_INLINE_CODE_TAG, "", start, length)
     }
 
     private fun AnnotatedString.Builder.appendInlineLink(node: ASTNode, state: LineState) {
@@ -484,6 +482,7 @@ internal fun inlineText(
     style: MarkdownInlineStyle,
 ): AnnotatedString = MarkdownInlineBuilder(source, links, style).build(nodes)
 
+internal const val DOCUMENT_INLINE_CODE_TAG = "eta.document.inlineCode"
 internal const val DOCUMENT_IMAGE_TAG = "eta.document.image"
 private val RELATIVE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 

@@ -1016,8 +1016,10 @@ private fun AgentMessageBlock(
                     message.content.isNotBlank() -> {
                         Text(
                             text = message.content,
-                            style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onSurface,
+                            style = io.github.mangi.eta.ui.markdown.chatMarkdownBodyStyle(
+                                io.github.mangi.eta.ui.markdown.MarkdownTone.Answer,
+                                MiuixTheme.colorScheme.onSurface,
+                            ),
                             modifier = completedContentDrawLayer(Modifier, true),
                         )
                     }
