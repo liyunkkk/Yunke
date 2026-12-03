@@ -1561,6 +1561,7 @@
   <string name="chat_previous_user_message">上一則使用者訊息</string>
   <string name="chat_go_to_bottom">回到底部</string>
   <string name="chat_go_to_top">回到頂部</string>
+  <string name="chat_open_turn_outline">開啟對話時間線目錄</string>
   <string name="tool_delegate_task">委派子代理</string>
   <string name="tool_get_task_result">查詢子代理結果</string>
   <string name="tool_cancel_task">取消子代理</string>

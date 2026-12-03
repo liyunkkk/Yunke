@@ -1593,6 +1593,7 @@
   <string name="chat_previous_user_message">Previous user message</string>
   <string name="chat_go_to_bottom">Go to bottom</string>
   <string name="chat_go_to_top">Go to top</string>
+  <string name="chat_open_turn_outline">Open conversation outline</string>
   <string name="tool_delegate_task">Delegate task</string>
   <string name="tool_get_task_result">Get task result</string>
   <string name="tool_cancel_task">Cancel task</string>

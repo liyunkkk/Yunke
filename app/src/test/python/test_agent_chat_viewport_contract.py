@@ -151,11 +151,13 @@ class AgentChatViewportContractTest(unittest.TestCase):
         )
         self.assertIn("TurnTickRail", self.source)
 
-    def test_turn_rail_only_follows_user_scroll(self):
-        # 可见性只认 keepBottomAnchored（用户滑离底部），不再把「不在底部」算进来，
-        # 否则加图片撑高输入栏 / 弹输入法压小视口时都会把刻度轨唤出来。
-        self.assertIn("val railActive = !anchored", self.source)
-        self.assertNotIn("userScrolling || !atBottom", self.source)
+    def test_turn_handle_visibility_only_follows_leaving_bottom_anchor(self):
+        # 保留旧导航入口的可见性：跟随用户离开底部，不靠键盘或输入框改变视口来唤出。
+        gate = re.search(r"onOpenTickOutline\s*=\s*openTickOutline\.takeIf\s*\{([^}]+)\}", self.source)
+        self.assertIsNotNone(gate)
+        self.assertIn("!keepBottomAnchored", gate.group(1))
+        self.assertNotRegex(gate.group(1), r"viewport|scrollState|atBottom|[Ii]nset")
+        self.assertNotIn("tickRailExpanded", self.source)
 
     def test_composer_surround_is_transparent(self):
         bar_start = self.source.index("private fun AgentChatBottomBar(")

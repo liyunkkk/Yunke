@@ -177,27 +177,6 @@ class TurnTickRailTest {
     }
 
     @Test
-    fun `turnTickFisheyeWeight peaks at center and decays monotonically`() {
-        val center = turnTickFisheyeWeight(0f)
-        val near = turnTickFisheyeWeight(1f)
-        val mid = turnTickFisheyeWeight(2f)
-        val far = turnTickFisheyeWeight(5f)
-        assertEquals(1f, center, 0.0001f)
-        assertTrue(center > near)
-        assertTrue(near > mid)
-        assertTrue(mid > far)
-        assertTrue(far > 0f)
-        assertEquals(near, turnTickFisheyeWeight(-1f), 0.0001f)
-    }
-
-    @Test
-    fun `formatTurnBadge pads single digit when total is at least 10`() {
-        assertEquals("#3 / 8", formatTurnBadge(3, 8))
-        assertEquals("#08 / 24", formatTurnBadge(8, 24))
-        assertEquals("#12 / 24", formatTurnBadge(12, 24))
-    }
-
-    @Test
     fun `formatTurnTimestamp uses HHmm on same day and MMdd HHmm on earlier days`() {
         val zone = ZoneOffset.UTC
         val today = LocalDate.of(2026, 11, 30)
