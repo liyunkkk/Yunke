@@ -452,10 +452,11 @@ internal fun AgentChatInputBar(
         // COUI 下采用原生 RoundedCornerShape（Outline.Rounded），确保 HWUI 硬件阴影在四角圆滑无伪影。
         val couiInputShape = remember(containerCorner) { RoundedCornerShape(containerCorner) }
         val overlayDark = isLiquidGlassDark()
-        val softCircleTint = if (isCoui) {
-            if (couiDark) Color(0x18FFFFFF) else Color(0x0D000000)
-        } else {
-            MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+        val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current.takeUnless { overlayMode }
+        val softCircleTint = when {
+            tinted != null -> tinted.ink.copy(alpha = 0.06f)
+            isCoui -> if (couiDark) Color(0x18FFFFFF) else Color(0x0D000000)
+            else -> MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
         }
         val overlayAttachCircleModifier = if (overlayMode) {
             Modifier
@@ -514,10 +515,10 @@ internal fun AgentChatInputBar(
                                 )
                             }
                             isCoui -> {
-                                val shadowTint = Color.Black.copy(alpha = if (couiDark) 0.28f else 0.10f)
-                                val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
-                                val inputFill = tinted?.cardBg ?: if (couiDark) Color(0xFF1E2024) else Color.White
-                                val inputBorder = tinted?.outline?.copy(alpha = if (couiDark) 0.70f else 0.85f)
+                                val shadowTint = (tinted?.chromeShadow ?: Color.Black)
+                                    .copy(alpha = if (couiDark) 0.28f else 0.10f)
+                                val inputFill = tinted?.topBarButtonBg ?: if (couiDark) Color(0xFF1E2024) else Color.White
+                                val inputBorder = tinted?.chromeHairline
                                     ?: if (couiDark) Color(0x22FFFFFF) else Color(0x12000000)
                                 Modifier
                                     .shadow(
@@ -550,14 +551,14 @@ internal fun AgentChatInputBar(
                                     )
                                     // Q2-A：半透明输入框底色，让浮窗 blurBehindRadius 透出来（本体与浮窗统一）。
                                     .squircleSurface(
-                                        color = MiuixTheme.colorScheme.surfaceContainer.copy(
+                                        color = tinted?.topBarButtonBg ?: MiuixTheme.colorScheme.surfaceContainer.copy(
                                             alpha = 0.35f,
                                         ),
                                         cornerRadius = containerCorner,
                                     )
                                     .squircleBorder(
                                         width = 0.5.dp,
-                                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                        color = tinted?.chromeHairline ?: MiuixTheme.colorScheme.outline.copy(alpha = 0.30f),
                                         cornerRadius = containerCorner,
                                     )
                             }
@@ -799,8 +800,8 @@ internal fun AgentChatInputBar(
                                 val sendButtonColor by animateColorAsState(
                                     targetValue = when (sendMode) {
                                         "send", "continue" -> MiuixTheme.colorScheme.primary
-                                        "stop" -> MiuixTheme.colorScheme.onSurface
-                                        else -> MiuixTheme.colorScheme.surfaceContainerHigh
+                                        "stop" -> tinted?.accent ?: MiuixTheme.colorScheme.onSurface
+                                        else -> tinted?.ink?.copy(alpha = 0.12f) ?: MiuixTheme.colorScheme.surfaceContainerHigh
                                     },
                                     animationSpec = tween(durationMillis = 160),
                                     label = "send_button_color",
@@ -863,8 +864,8 @@ internal fun AgentChatInputBar(
                                             } else {
                                                 when (mode) {
                                                     "send", "continue" -> MiuixTheme.colorScheme.onPrimary
-                                                    "stop" -> MiuixTheme.colorScheme.surface
-                                                    else -> MiuixTheme.colorScheme.onSurfaceVariantActions
+                                                    "stop" -> tinted?.onAccent ?: MiuixTheme.colorScheme.surface
+                                                    else -> tinted?.ink?.copy(alpha = 0.38f) ?: MiuixTheme.colorScheme.onSurfaceVariantActions
                                                 }
                                             },
                                         )

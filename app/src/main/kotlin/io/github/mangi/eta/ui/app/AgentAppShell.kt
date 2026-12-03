@@ -181,6 +181,7 @@ internal fun AgentAppShell(
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberTopBarBackdrop()
     val topBarColor = topBarContainerColor(backdrop)
+    val tintedPalette = LocalTintedSurfacePalette.current
     val pageContent: @Composable () -> Unit = {
         if (isCoui) {
             val view = LocalView.current
@@ -196,9 +197,10 @@ internal fun AgentAppShell(
             val balanceStates by ProviderBalanceStore.states.collectAsState()
             val selectedBalanceState = selectedProviderId?.let(balanceStates::get)
             val routeTitle = titleForRoute(currentRoute, currentConversationTitle)
-            val tintedPalette = LocalTintedSurfacePalette.current
             val containerColor = tintedPalette?.pageBg
                 ?: if (isHome) CouiTheme.colorScheme.surface else couiPageColors.background
+            val headerColor = tintedPalette?.backdrop?.top ?: containerColor
+            val titleColor = tintedPalette?.ink ?: couiPageColors.title
             val homeBackdrop = if (isHome) rememberTopBarBackdrop(containerColor) else null
             CouiFastScaffold(
                 modifier = Modifier
@@ -256,7 +258,7 @@ internal fun AgentAppShell(
                             // 聊天首页：标题水平居中 + 顶部渐进毛玻璃模糊（滚过顶栏的消息自然柔化透色）。
                             ChatHomeTopBarBackdrop(
                                 backdrop = homeBackdrop,
-                                surfaceColor = containerColor,
+                                surfaceColor = headerColor,
                                 isDark = couiDark,
                             ) {
                                 CouiFastTopAppBar(
@@ -264,7 +266,7 @@ internal fun AgentAppShell(
                                     navigationIcon = navIcon,
                                     actions = barActions,
                                     dark = couiDark,
-                                    titleColor = couiPageColors.title,
+                                    titleColor = titleColor,
                                     backgroundColor = Color.Transparent,
                                     centerTitle = true,
                                     drawDefaultScrim = false,
@@ -276,8 +278,8 @@ internal fun AgentAppShell(
                                 navigationIcon = navIcon,
                                 actions = barActions,
                                 dark = couiDark,
-                                titleColor = couiPageColors.title,
-                                backgroundColor = containerColor,
+                                titleColor = titleColor,
+                                backgroundColor = headerColor,
                             )
                         } else {
                             CouiFastLargeTopAppBar(
@@ -286,14 +288,16 @@ internal fun AgentAppShell(
                                 actions = barActions,
                                 collapsingState = collapsingState,
                                 dark = couiDark,
-                                titleColor = couiPageColors.title,
-                                backgroundColor = containerColor,
+                                titleColor = titleColor,
+                                backgroundColor = headerColor,
                             )
                         }
                     }
                 },
             ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().captureForTopBar(homeBackdrop)) {
+                Box(modifier = Modifier.fillMaxSize()
+                    .captureForTopBar(homeBackdrop)
+                    .drawTintedBackdrop(tintedPalette?.backdrop)) {
                     content(innerPadding)
                 }
             }
@@ -335,7 +339,7 @@ internal fun AgentAppShell(
                         if (isHomeRoute) {
                             ChatHomeTopBarBackdrop(
                                 backdrop = backdrop,
-                                surfaceColor = MiuixTheme.colorScheme.surface,
+                                surfaceColor = tintedPalette?.backdrop?.top ?: MiuixTheme.colorScheme.surface,
                                 isDark = isDarkTheme,
                                 content = topBarContent,
                             )
@@ -349,6 +353,7 @@ internal fun AgentAppShell(
                     modifier = Modifier
                         .fillMaxSize()
                         .captureForTopBar(backdrop)
+                        .drawTintedBackdrop(tintedPalette?.backdrop)
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                 ) {
                     content(padding)

@@ -18,7 +18,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.data.model.AppearanceUiStyle
+import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
 import io.github.mangi.eta.ui.app.LocalUiStyle
+import io.github.mangi.eta.ui.app.drawTintedBackdrop
 import io.github.mangi.eta.ui.components.coui.CouiLazyScaffoldPage
 import io.github.mangi.eta.ui.components.coui.CouiScaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -68,7 +70,8 @@ fun MiuixScaffoldPage(
     val editorOwnsGesture = editorScrollIsolation?.editorOwnsGesture == true
     val pageGestures = editorScrollIsolation?.let { Modifier.editorPageGestures(it) } ?: Modifier
     val pageScrollEffects = if (editorOwnsGesture) Modifier else Modifier.scrollEndHaptic().overScrollVertical()
-    val backdrop = rememberTopBarBackdrop()
+    val palette = LocalTintedSurfacePalette.current
+    val backdrop = rememberTopBarBackdrop(palette?.backdrop?.top ?: MiuixTheme.colorScheme.surface)
     val topBarColor = topBarContainerColor(backdrop)
 
     WithoutPressRipple {
@@ -95,6 +98,7 @@ fun MiuixScaffoldPage(
                     .fillMaxSize()
                     .horizontalCutoutPadding()
                     .captureForTopBar(backdrop)
+                    .drawTintedBackdrop(palette?.backdrop)
                     .then(pageScrollEffects)
                     .nestedScroll(pageScrollConnection),
                 contentPadding = PaddingValues(
@@ -150,7 +154,8 @@ fun MiuixScaffold(
         return
     }
     val scrollBehavior = MiuixScrollBehavior()
-    val backdrop = rememberTopBarBackdrop()
+    val palette = LocalTintedSurfacePalette.current
+    val backdrop = rememberTopBarBackdrop(palette?.backdrop?.top ?: MiuixTheme.colorScheme.surface)
     val topBarColor = topBarContainerColor(backdrop)
 
     Scaffold(
@@ -168,7 +173,7 @@ fun MiuixScaffold(
             }
         },
     ) { paddingValues ->
-        Box(modifier = Modifier.fillMaxSize().captureForTopBar(backdrop)) {
+        Box(modifier = Modifier.fillMaxSize().captureForTopBar(backdrop).drawTintedBackdrop(palette?.backdrop)) {
             WidePageContent { sidePadding ->
                 content(paddingValues, scrollBehavior, sidePadding)
             }

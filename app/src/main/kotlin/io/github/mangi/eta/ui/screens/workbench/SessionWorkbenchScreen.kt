@@ -90,6 +90,7 @@ import io.github.mangi.eta.data.model.AppearanceUiStyle
 import io.github.mangi.eta.data.repository.ConversationTodoRepository
 import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
 import io.github.mangi.eta.ui.app.LocalUiStyle
+import io.github.mangi.eta.ui.app.drawTintedBackdrop
 import io.github.mangi.eta.ui.app.WorkspaceEntry
 import io.github.mangi.eta.ui.app.WorkspaceFileStore
 import io.github.mangi.eta.ui.app.guestWorkspacePath
@@ -241,6 +242,7 @@ internal fun SessionWorkbenchScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(palette.pageBg)
+                .drawTintedBackdrop(LocalTintedSurfacePalette.current?.backdrop)
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(
                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,

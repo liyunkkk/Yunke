@@ -105,6 +105,8 @@ import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
+import io.github.mangi.eta.ui.app.TintedPageBackdrop
+import io.github.mangi.eta.ui.app.drawTintedBackdrop
 import io.github.mangi.eta.ui.layout.WidePageContent
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import kotlin.math.roundToInt
@@ -228,13 +230,14 @@ internal fun CouiFastScaffold(
     containerColor: Color = CouiTheme.colorScheme.background,
     windowInsets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
     floatingActionButton: (@Composable BoxScope.() -> Unit)? = null,
+    pageBackdrop: TintedPageBackdrop? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val remainingInsets = remember(windowInsets) { MutableWindowInsets(windowInsets) }
     val contentPadding = remember { FastScaffoldPadding() }
-    val body: @Composable () -> Unit = remember(content, containerColor) {
+    val body: @Composable () -> Unit = remember(content, containerColor, pageBackdrop) {
         {
-            Box(Modifier.fillMaxSize().background(containerColor)) {
+            Box(Modifier.fillMaxSize().background(containerColor).drawTintedBackdrop(pageBackdrop)) {
                 content(contentPadding)
             }
         }
@@ -598,9 +601,8 @@ internal fun CouiTopAppBarSlotButton(
     val circleShape = androidx.compose.foundation.shape.CircleShape
     val tinted = LocalTintedSurfacePalette.current
     val surfaceColor = tinted?.topBarButtonBg ?: if (dark) Color(0xFF2A2B2F) else Color.White
-    val borderColor = tinted?.outline?.copy(alpha = if (dark) 0.55f else 0.72f)
-        ?: if (dark) Color(0x24FFFFFF) else Color(0x14000000)
-    val shadowTint = Color.Black.copy(alpha = if (dark) 0.30f else 0.10f)
+    val borderColor = tinted?.chromeHairline ?: if (dark) Color(0x24FFFFFF) else Color(0x14000000)
+    val shadowTint = (tinted?.chromeShadow ?: Color.Black).copy(alpha = if (dark) 0.30f else 0.10f)
     Box(
         modifier = modifier
             .size(48.dp)
@@ -745,8 +747,12 @@ internal fun CouiScaffoldPage(
     val navigation: @Composable () -> Unit = {
         CouiBackButton(onClick = onBack, dark = dark, colors = colors)
     }
-    val pageBg = LocalTintedSurfacePalette.current?.pageBg ?: colors.background
+    val palette = LocalTintedSurfacePalette.current
+    val pageBg = palette?.pageBg ?: colors.background
+    val headerBg = palette?.backdrop?.top ?: pageBg
+    val titleColor = palette?.ink ?: colors.title
     CouiFastScaffold(
+        pageBackdrop = palette?.backdrop,
         modifier = modifier
             .fillMaxSize()
             .then(imePadding)
@@ -760,8 +766,8 @@ internal fun CouiScaffoldPage(
                     navigationIcon = navigation,
                     actions = actions,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = pageBg,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             } else {
                 CouiFastLargeTopAppBar(
@@ -770,8 +776,8 @@ internal fun CouiScaffoldPage(
                     actions = actions,
                     collapsingState = collapsingState,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = pageBg,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             }
         },
@@ -822,8 +828,12 @@ internal fun CouiLazyScaffoldPage(
     val navigation: @Composable () -> Unit = {
         CouiBackButton(onClick = onBack, dark = dark, colors = colors)
     }
-    val pageBg = LocalTintedSurfacePalette.current?.pageBg ?: colors.background
+    val palette = LocalTintedSurfacePalette.current
+    val pageBg = palette?.pageBg ?: colors.background
+    val headerBg = palette?.backdrop?.top ?: pageBg
+    val titleColor = palette?.ink ?: colors.title
     CouiFastScaffold(
+        pageBackdrop = palette?.backdrop,
         modifier = modifier
             .fillMaxSize()
             .then(imePadding)
@@ -837,8 +847,8 @@ internal fun CouiLazyScaffoldPage(
                     navigationIcon = navigation,
                     actions = actions,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = pageBg,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             } else {
                 CouiFastLargeTopAppBar(
@@ -847,8 +857,8 @@ internal fun CouiLazyScaffoldPage(
                     actions = actions,
                     collapsingState = collapsingState,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = pageBg,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             }
         },
@@ -904,8 +914,12 @@ internal fun CouiScaffold(
     val navigation: @Composable () -> Unit = {
         CouiBackButton(onClick = onBack, dark = dark, colors = colors)
     }
-    val pageBg = LocalTintedSurfacePalette.current?.pageBg ?: colors.background
+    val palette = LocalTintedSurfacePalette.current
+    val pageBg = palette?.pageBg ?: colors.background
+    val headerBg = palette?.backdrop?.top ?: pageBg
+    val titleColor = palette?.ink ?: colors.title
     CouiFastScaffold(
+        pageBackdrop = palette?.backdrop,
         modifier = modifier
             .fillMaxSize()
             .then(if (collapsingState != null) Modifier.nestedScroll(collapsingState.nestedScrollConnection) else Modifier),
@@ -918,8 +932,8 @@ internal fun CouiScaffold(
                     navigationIcon = navigation,
                     actions = actions,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = pageBg,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             } else {
                 CouiFastLargeTopAppBar(
@@ -928,8 +942,8 @@ internal fun CouiScaffold(
                     actions = actions,
                     collapsingState = collapsingState,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = pageBg,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             }
         },

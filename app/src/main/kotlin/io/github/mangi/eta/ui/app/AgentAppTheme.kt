@@ -147,7 +147,12 @@ fun AgentAppTheme(
                 deriveTintedSurfacePalette(
                     seed = effectiveSeed,
                     isDark = isDark,
-                    pureBlack = appearance.pureBlackEnabled && isDark,
+                    pureBlack = appearance.pureBlackEnabled,
+                    choice = if (appearance.accentColor == AppearanceAccentColor.SYSTEM && systemDynamicPrimary == null) {
+                        AppearanceAccentColor.MIST
+                    } else {
+                        appearance.accentColor
+                    },
                 )
             }
         }
@@ -172,7 +177,10 @@ fun AgentAppTheme(
             tintedPalette != null -> couiPreset.copy(
                 background = tintedPalette.pageBg,
                 surface = tintedPalette.pageBg,
-                menuSurface = tintedPalette.cardBg,
+                menuSurface = tintedPalette.sheetBg,
+                onSurface = tintedPalette.ink,
+                onSurfaceVariant = tintedPalette.mutedInk,
+                outlineVariant = tintedPalette.outline,
                 accent = tintedPalette.accent,
                 onAccent = tintedPalette.onAccent,
                 accentOnSurface = tintedPalette.accent,
@@ -197,32 +205,29 @@ fun AgentAppTheme(
             tintedPalette,
         ) {
             when {
-                tintedPalette != null -> {
-                    val accentContainer = tintedPalette.accent.copy(alpha = if (isDark) 0.22f else 0.13f)
-                    val highest = lerp(tintedPalette.subtleBg, tintedPalette.outline, 0.35f)
-                    baseMiuixColors.copy(
-                        primary = tintedPalette.accent,
-                        onPrimary = tintedPalette.onAccent,
-                        primaryContainer = accentContainer,
-                        onPrimaryContainer = tintedPalette.accent,
-                        secondaryContainer = tintedPalette.subtleBg,
-                        onSecondaryContainer = couiNative.onSurface,
-                        tertiaryContainer = accentContainer,
-                        onTertiaryContainer = tintedPalette.accent,
-                        background = tintedPalette.pageBg,
-                        surface = tintedPalette.pageBg,
-                        surfaceContainer = tintedPalette.cardBg,
-                        surfaceContainerHigh = tintedPalette.subtleBg,
-                        surfaceContainerHighest = highest,
-                        onBackground = if (appearance.uiStyle == AppearanceUiStyle.COUI) couiNative.onSurface else baseMiuixColors.onBackground,
-                        onSurface = if (appearance.uiStyle == AppearanceUiStyle.COUI) couiNative.onSurface else baseMiuixColors.onSurface,
-                        onSurfaceContainer = if (appearance.uiStyle == AppearanceUiStyle.COUI) couiNative.onSurface else baseMiuixColors.onSurfaceContainer,
-                        onSurfaceVariantSummary = if (appearance.uiStyle == AppearanceUiStyle.COUI) couiNative.onSurfaceVariant else baseMiuixColors.onSurfaceVariantSummary,
-                        onSurfaceVariantActions = if (appearance.uiStyle == AppearanceUiStyle.COUI) couiNative.onSurfaceVariant else baseMiuixColors.onSurfaceVariantActions,
-                        outline = tintedPalette.outline,
-                        dividerLine = tintedPalette.outline,
-                    )
-                }
+                tintedPalette != null -> baseMiuixColors.copy(
+                    primary = tintedPalette.accent,
+                    onPrimary = tintedPalette.onAccent,
+                    primaryContainer = tintedPalette.accentContainer,
+                    onPrimaryContainer = tintedPalette.onAccentContainer,
+                    secondary = tintedPalette.secondary,
+                    secondaryContainer = tintedPalette.secondaryContainer,
+                    onSecondaryContainer = tintedPalette.ink,
+                    background = tintedPalette.pageBg,
+                    surface = tintedPalette.pageBg,
+                    surfaceVariant = tintedPalette.subtleBg,
+                    surfaceContainer = tintedPalette.cardBg,
+                    surfaceContainerHigh = tintedPalette.subtleBg,
+                    surfaceContainerHighest = tintedPalette.strongestBg,
+                    onBackground = tintedPalette.ink,
+                    onSurface = tintedPalette.ink,
+                    onSurfaceContainer = tintedPalette.ink,
+                    onSurfaceSecondary = tintedPalette.mutedInk,
+                    onSurfaceVariantSummary = tintedPalette.faintInk,
+                    onSurfaceVariantActions = tintedPalette.mutedInk,
+                    outline = tintedPalette.outline,
+                    dividerLine = tintedPalette.outline,
+                )
                 appearance.uiStyle == AppearanceUiStyle.COUI -> {
                     val accentContainer = couiNative.accent.copy(alpha = if (isDark) 0.22f else 0.12f)
                     baseMiuixColors.copy(
@@ -425,7 +430,8 @@ internal fun AppearanceAccentColor.seedColor(): Color = when (this) {
 @Composable
 private fun miuixBackedMaterialColors(isDark: Boolean): androidx.compose.material3.ColorScheme {
     val c = MiuixTheme.colorScheme
-    return remember(c, isDark) {
+    val tinted = LocalTintedSurfacePalette.current
+    return remember(c, isDark, tinted) {
         if (isDark) {
             materialDarkColorScheme(
                 primary = c.primary, onPrimary = c.onPrimary,
@@ -437,7 +443,8 @@ private fun miuixBackedMaterialColors(isDark: Boolean): androidx.compose.materia
                 surfaceVariant = c.surfaceVariant, onSurfaceVariant = c.onSurfaceSecondary,
                 error = c.error, onError = c.onError,
                 errorContainer = c.errorContainer, onErrorContainer = c.onErrorContainer,
-                outline = c.outline, outlineVariant = c.outline, surfaceTint = c.primary,
+                outline = tinted?.fieldOutline ?: c.outline, outlineVariant = c.outline,
+                surfaceTint = if (tinted != null) Color.Transparent else c.primary,
                 surfaceContainer = c.surfaceContainer, surfaceContainerHigh = c.surfaceContainerHigh,
                 surfaceContainerHighest = c.surfaceContainerHigh,
                 surfaceContainerLow = c.surface, surfaceContainerLowest = c.surface,
@@ -453,7 +460,8 @@ private fun miuixBackedMaterialColors(isDark: Boolean): androidx.compose.materia
                 surfaceVariant = c.surfaceVariant, onSurfaceVariant = c.onSurfaceSecondary,
                 error = c.error, onError = c.onError,
                 errorContainer = c.errorContainer, onErrorContainer = c.onErrorContainer,
-                outline = c.outline, outlineVariant = c.outline, surfaceTint = c.primary,
+                outline = tinted?.fieldOutline ?: c.outline, outlineVariant = c.outline,
+                surfaceTint = if (tinted != null) Color.Transparent else c.primary,
                 surfaceContainer = c.surfaceContainer, surfaceContainerHigh = c.surfaceContainerHigh,
                 surfaceContainerHighest = c.surfaceContainerHigh,
                 surfaceContainerLow = c.surface, surfaceContainerLowest = c.surface,

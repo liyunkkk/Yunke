@@ -239,7 +239,7 @@
   <string name="appearance_accent_graphite">Graphite</string>
   <string name="appearance_accent_custom">Custom</string>
   <string name="appearance_tinted_background">Tinted global background</string>
-  <string name="appearance_tinted_background_summary">Subtly tint chat canvas, cards, drawer, and top bar with your accent color; off keeps default neutral backgrounds</string>
+  <string name="appearance_tinted_background_summary">Use DSH Go color tones with a softly lit gradient. Turn off to keep the default Yunke style.</string>
   <string name="appearance_custom_hue">Custom hue</string>
   <string name="appearance_pure_black">Pure black background</string>
   <string name="appearance_pure_black_summary">Use a pure black background in dark mode</string>

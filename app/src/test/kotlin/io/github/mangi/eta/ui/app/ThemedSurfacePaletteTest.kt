@@ -13,6 +13,42 @@ import org.junit.Test
 
 class ThemedSurfacePaletteTest {
     @Test
+    fun duskUsesDshGoPresetNotAnApproximationOfTheOldYunkePurple() {
+        val choice = AppearanceAccentColor.DUSK
+        val light = deriveTintedSurfacePalette(choice.seedColor(), isDark = false, choice = choice)
+        assertEquals(Color(0xFF726291), light.accent)
+        assertEquals(Color(0xFFF1EFFB), light.backdrop.top)
+        assertEquals(Color(0xFFF8F6FA), light.backdrop.bottom)
+        assertEquals(Color(0xFFC8BDE1).copy(alpha = 0.42f), light.backdrop.upperGlow)
+        assertEquals(Color(0xFFE6C7D7).copy(alpha = 0.38f), light.backdrop.lowerGlow)
+        assertEquals(Color(0xFFE6E1F1), light.bubbleBg)
+        assertEquals(Color(0xFF24212B), light.ink)
+        assertEquals(Color(0xFFF0EFF5), light.codeBg)
+        assertEquals(Color(0xFFEBEAF1), light.codeHeader)
+        val dark = deriveTintedSurfacePalette(choice.seedColor(), isDark = true, choice = choice)
+        assertEquals(Color(0xFF22212A), dark.backdrop.top)
+        assertEquals(Color(0xFF1E1B21), dark.backdrop.bottom)
+        assertEquals(Color(0xFFB8ABD2), dark.accent)
+        assertEquals(Color(0xFF332F3B), dark.bubbleBg)
+    }
+
+    @Test
+    fun customColorUsesTheSameChromaAndContrastRules() {
+        val seed = Color(0xFF674FA3)
+        val light = deriveTintedSurfacePalette(seed, isDark = false)
+        assertEquals(Color(0xFFF1EFFA), light.backdrop.top)
+        assertEquals(Color(0xFFE5E0FB), light.bubbleBg)
+        assertEquals(Color(0xFFE2C7E1).copy(alpha = 0.38f), light.backdrop.lowerGlow)
+        val dark = deriveTintedSurfacePalette(seed, isDark = true)
+        assertEquals(Color(0xFFAA9BDF), dark.accent)
+        for (palette in listOf(light, dark)) {
+            val a = palette.accent.luminance()
+            val b = palette.onAccent.luminance()
+            assertTrue((maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f) >= 4.5f)
+        }
+    }
+
+    @Test
     fun lightModeTintedPaletteLiftsCardsAbovePageAndKeepsSoftTint() {
         val dusk = deriveTintedSurfacePalette(AppearanceAccentColor.DUSK.seedColor(), isDark = false)
         assertTrue("pageBg should stay light and readable", dusk.pageBg.luminance() > 0.85f)

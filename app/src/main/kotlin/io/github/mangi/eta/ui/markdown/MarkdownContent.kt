@@ -237,11 +237,15 @@ private fun MarkdownCodeBlock(block: MarkdownCode, scope: MarkdownRenderScope) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .squircleSurface(color = style.codeBackground, cornerRadius = 12.dp),
+            .squircleSurface(color = style.codeBackground, cornerRadius = 12.dp)
+            .then(if (style.codeOutline == Color.Transparent) Modifier else Modifier
+                .squircleClip(cornerRadius = 12.dp)
+                .squircleBorder(width = 0.5.dp, color = style.codeOutline, cornerRadius = 12.dp)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(style.codeHeaderBackground)
                 .padding(start = 14.dp, end = 4.dp, top = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

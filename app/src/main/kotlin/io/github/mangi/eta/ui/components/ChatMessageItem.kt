@@ -742,7 +742,7 @@ private fun UserMessageBubble(
                             color = bubblePrimary,
                             shape = bubbleShape,
                         )
-                        isCouiBubble -> Modifier.border(
+                        isCouiBubble && tinted == null -> Modifier.border(
                             width = 0.5.dp,
                             color = bubblePrimary.copy(alpha = if (isDarkBubble) 0.22f else 0.14f),
                             shape = bubbleShape,

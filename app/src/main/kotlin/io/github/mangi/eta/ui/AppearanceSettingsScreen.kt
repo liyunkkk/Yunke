@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.itos.coui.theme.CouiPresets
 import com.itos.coui.theme.CouiTheme
 import io.github.mangi.eta.ui.app.AppIconManager
+import io.github.mangi.eta.ui.app.DshAccent
+import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
 import io.github.mangi.eta.ui.app.customHueToSeedColor
 import io.github.mangi.eta.ui.app.seedColor
 import io.github.mangi.eta.ui.haptics.TouchHaptics
@@ -834,6 +836,7 @@ private fun CouiAccentColorPreference(
 ) {
     val view = LocalView.current
     val dark = CouiTheme.isDark
+    val tintedPalette = LocalTintedSurfacePalette.current
     val selectedLabel = when (selected) {
         AppearanceAccentColor.SYSTEM -> "默认"
         AppearanceAccentColor.CUSTOM -> "${accentLabels.getOrElse(selected.ordinal) { "自定义" }} (${customHue.roundToInt()}°)"
@@ -870,10 +873,19 @@ private fun CouiAccentColorPreference(
         ) {
             accentColors.forEach { accent ->
                 val isSelected = accent == selected
-                val swatchColor = when (accent) {
-                    AppearanceAccentColor.SYSTEM -> if (dark) CouiPresets.Dark.accent else CouiPresets.Light.accent
-                    AppearanceAccentColor.CUSTOM -> customHueToSeedColor(customHue)
-                    else -> accent.seedColor()
+                val useTint = tintedPalette != null
+                val systemSwatch = if (isSelected) tintedPalette?.accent else null
+                val swatchColor = remember(accent, useTint, customHue, dark, systemSwatch) {
+                    val seed = when (accent) {
+                        AppearanceAccentColor.SYSTEM -> if (dark) CouiPresets.Dark.accent else CouiPresets.Light.accent
+                        AppearanceAccentColor.CUSTOM -> customHueToSeedColor(customHue)
+                        else -> accent.seedColor()
+                    }
+                    when {
+                        !useTint -> seed
+                        accent == AppearanceAccentColor.SYSTEM -> systemSwatch ?: DshAccent.Mist.tones(dark).primary
+                        else -> DshAccent.resolve(accent, seed).tones(dark).primary
+                    }
                 }
                 val checkTint = if (swatchColor.luminance() > 0.55f) Color(0xE6000000) else Color.White
                 Box(

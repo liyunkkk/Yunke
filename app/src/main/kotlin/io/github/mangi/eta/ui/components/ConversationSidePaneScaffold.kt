@@ -294,7 +294,8 @@ fun ConversationSidePaneScaffold(
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = backHandlerEnabled,
-            scrimColor = MiuixTheme.colorScheme.windowDimming,
+            scrimColor = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current?.scrim
+                ?: MiuixTheme.colorScheme.windowDimming,
             modifier = Modifier.fillMaxSize(),
             drawerContent = {
                 ConversationPanePanel(
@@ -388,7 +389,7 @@ private fun ConversationPanePanel(
     val couiDark = if (isCoui) CouiTheme.isDark else false
     val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
     val paneBg = when {
-        tinted != null -> tinted.pageBg
+        tinted != null -> tinted.sheetBg
         isCoui -> CouiPageDefaults.themeColors(couiDark).background
         else -> MiuixTheme.colorScheme.surface
     }

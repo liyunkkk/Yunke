@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 正文与思考共用同一套渲染器，只在字号、颜色与留白上区分层级。 */
@@ -32,10 +33,13 @@ internal class MarkdownStyle(
     val codeBackground: Color,
     val tableHeaderBackground: Color,
     val inline: MarkdownInlineStyle,
+    val codeHeaderBackground: Color = Color.Transparent,
+    val codeOutline: Color = Color.Transparent,
 ) {
     fun withInline(next: MarkdownInlineStyle): MarkdownStyle = MarkdownStyle(
         tone, body, headings, code, table, textColor, secondaryColor, markerColor,
         dividerColor, codeBackground, tableHeaderBackground, next,
+        codeHeaderBackground, codeOutline,
     )
     fun heading(level: Int): TextStyle = headings[(level - 1).coerceIn(0, headings.lastIndex)]
 
@@ -53,6 +57,8 @@ internal class MarkdownStyle(
         codeBackground = codeBackground,
         tableHeaderBackground = tableHeaderBackground,
         inline = inline,
+        codeHeaderBackground = codeHeaderBackground,
+        codeOutline = codeOutline,
     )
 }
 
@@ -68,9 +74,10 @@ internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
     val primary = colors.primary
     val outline = colors.outline
     val surfaceContainer = colors.surfaceContainer
+    val palette = LocalTintedSurfacePalette.current
     val body1 = textStyles.body1
     val body2 = textStyles.body2
-    return remember(tone, onSurface, secondaryColor, primary, outline, surfaceContainer, body1, body2) {
+    return remember(tone, onSurface, secondaryColor, primary, outline, surfaceContainer, palette, body1, body2) {
         val answer = tone == MarkdownTone.Answer
         val textColor = if (answer) onSurface else secondaryColor
         val body = (if (answer) body1 else body2).copy(
@@ -104,12 +111,14 @@ internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
             secondaryColor = secondaryColor,
             markerColor = if (answer) onSurface.copy(alpha = 0.55f) else secondaryColor,
             dividerColor = outline.copy(alpha = 0.6f),
-            codeBackground = surfaceContainer,
-            tableHeaderBackground = surfaceContainer,
+            codeBackground = palette?.codeBg ?: surfaceContainer,
+            tableHeaderBackground = palette?.codeHeader ?: surfaceContainer,
             inline = MarkdownInlineStyle(
                 linkColor = primary,
-                codeBackground = onSurface.copy(alpha = 0.07f),
+                codeBackground = palette?.codeBg ?: onSurface.copy(alpha = 0.07f),
             ),
+            codeHeaderBackground = palette?.codeHeader ?: Color.Transparent,
+            codeOutline = palette?.codeOutline ?: Color.Transparent,
         )
     }
 }

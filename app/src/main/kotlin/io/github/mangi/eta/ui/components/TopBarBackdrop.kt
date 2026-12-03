@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.data.model.AppearanceTopBarBlurStyle
 import io.github.mangi.eta.ui.app.LocalBlurEnabled
+import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
 import io.github.mangi.eta.ui.app.LocalTopBarBlurStyle
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurColors
@@ -39,7 +40,7 @@ internal fun TopBarBackdrop(
     backdrop: LayerBackdrop?,
     content: @Composable () -> Unit,
 ) {
-    val surfaceColor = MiuixTheme.colorScheme.surface
+    val surfaceColor = LocalTintedSurfacePalette.current?.backdrop?.top ?: MiuixTheme.colorScheme.surface
     val modifier = when {
         backdrop == null -> Modifier.background(surfaceColor)
         LocalTopBarBlurStyle.current == AppearanceTopBarBlurStyle.PROGRESSIVE -> {
@@ -76,7 +77,11 @@ internal fun Modifier.captureForTopBar(backdrop: LayerBackdrop?): Modifier =
 
 @Composable
 internal fun topBarContainerColor(backdrop: LayerBackdrop?): Color =
-    if (backdrop == null) MiuixTheme.colorScheme.surface else Color.Transparent
+    if (backdrop == null) {
+        LocalTintedSurfacePalette.current?.backdrop?.top ?: MiuixTheme.colorScheme.surface
+    } else {
+        Color.Transparent
+    }
 
 /**
  * 聊天首页专用的顶部渐进毛玻璃模糊容器：
@@ -92,8 +97,12 @@ internal fun ChatHomeTopBarBackdrop(
     content: @Composable () -> Unit,
 ) {
     val solidBg = surfaceColor.copy(alpha = 1f)
-    val scrimStops = remember(solidBg, isDark, backdrop != null) {
-        if (backdrop != null) {
+    val tinted = LocalTintedSurfacePalette.current != null
+    val scrimStops = remember(solidBg, isDark, backdrop != null, tinted) {
+        if (backdrop != null && tinted) {
+            // The captured layer already has the tinted backdrop; a solid scrim would wash out its corner glows.
+            arrayOf(0f to solidBg.copy(alpha = 0.12f), 1f to solidBg.copy(alpha = 0f))
+        } else if (backdrop != null) {
             val topAlpha = if (isDark) 0.84f else 0.80f
             val midAlpha = if (isDark) 0.56f else 0.50f
             val lowAlpha = if (isDark) 0.18f else 0.16f
@@ -118,7 +127,7 @@ internal fun ChatHomeTopBarBackdrop(
             gradient = ProgressiveBlur.Top.copy(curve = 2.0f),
             blurRadius = ChatHomeTopBarBlurRadius,
             colors = BlurColors(
-                blendColors = listOf(
+                blendColors = if (tinted) emptyList() else listOf(
                     BlendColorEntry(
                         solidBg.copy(alpha = if (isDark) ChatHomeTopBarDarkBlendAlpha else ChatHomeTopBarLightBlendAlpha),
                     ),
