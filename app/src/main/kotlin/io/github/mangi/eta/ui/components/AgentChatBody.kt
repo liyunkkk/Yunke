@@ -129,7 +129,6 @@ import io.github.mangi.eta.agent.voice.VoiceModeController
 import io.github.mangi.eta.agent.voice.VoiceModePhase
 import io.github.mangi.eta.agent.voice.VoiceModeState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import io.github.mangi.eta.agent.voice.VOICE_MODE_SPEECH_OWNER_PREFIX
 import io.github.mangi.eta.data.model.AnswerFoldLevel
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -637,13 +636,10 @@ internal fun AgentChatScaffold(
         if (voiceState.active) voiceOverlayCollapsed = false
     }
     val voiceOverlayActive = (voiceState.active || voiceState.error != null) && !voiceOverlayCollapsed
-    // 仅语音浮层可见时才挂全屏玻璃取样层，避免普通聊天滚动/输入/侧边栏动画每帧多录一层离屏。
     val voiceGlassBackdrop = if (voiceOverlayActive) rememberVoiceGlassBackdrop() else null
     Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (voiceGlassBackdrop != null) Modifier.layerBackdrop(voiceGlassBackdrop) else Modifier),
+        modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(
             left = 0.dp,
@@ -716,8 +712,11 @@ internal fun AgentChatScaffold(
         val topBarInset = io.github.mangi.eta.ui.app.LocalChatHomeTopBarInset.current
         val streamingJumpVisible = isStreaming && !keepBottomAnchored && !voiceOverlayActive &&
             onJumpToLatestTurn != null && turnTicks.isNotEmpty()
-        // 只有底部流式追尾胶囊使用玻璃取样；边缘短柄直接绘制。
         val streamingJumpBackdrop = if (streamingJumpVisible) rememberVoiceGlassBackdrop() else null
+        // The voice cards and the jump pill sample this sibling, not their own parent.
+        // Capturing the Scaffold would record the voice bottom bar into the layer it reads,
+        // creating a recursive RenderNode tree in HWUI when the voice panel opens.
+        val chatContentBackdrop = voiceGlassBackdrop ?: streamingJumpBackdrop
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -734,7 +733,7 @@ internal fun AgentChatScaffold(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .captureGlassBackdrop(streamingJumpBackdrop),
+                .captureGlassBackdrop(chatContentBackdrop),
         ) {
         if (!hasMessages) {
             EmptyChatState(

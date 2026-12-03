@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components
 
+import android.Manifest
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -17,15 +18,21 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.voice.VoiceEntryMode
+import io.github.mangi.eta.agent.voice.VoiceModePhase
+import io.github.mangi.eta.agent.voice.VoiceModeState
+import io.github.mangi.eta.agent.voice.doubao.DoubaoVoiceConfig
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppFileLogger
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.ui.app.LocalBlurEnabled
 import io.github.mangi.eta.ui.model.*
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -55,6 +62,9 @@ class AgentChatComposerProductionRegressionTest {
     private val fontScale = mutableStateOf(1f)
     private val streaming = mutableStateOf(false)
     private val paused = mutableStateOf(false)
+    private val voice = mutableStateOf(VoiceModeState())
+    private val blur = mutableStateOf(true)
+    private val voiceStarts = mutableListOf<VoiceEntryMode>()
     private var focusRef: FocusManager? = null
     private val callback = mutableStateOf<(String) -> Unit>({ calls += "old:$it" })
     private val calls = mutableListOf<String>()
@@ -176,6 +186,26 @@ class AgentChatComposerProductionRegressionTest {
         Assert.assertEquals("draft must survive blur", "draft🙂", draft.text.toString())
     }
 
+    @Test fun voiceButtonOpensDrawsAndClosesThePanelWithBlurEnabledOrDisabled() {
+        val application = RuntimeEnvironment.getApplication()
+        shadowOf(application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        DoubaoVoiceConfig.save(application, DoubaoVoiceConfig.Config(
+            inputEnabled = false, conversationEnabled = true, duplexEnabled = false,
+        ))
+        draft.edit { replace(0, length, ""); selection = TextRange.Zero }
+        show()
+        for (enabled in listOf(true, false)) {
+            compose.runOnIdle { blur.value = enabled }
+            compose.onNodeWithContentDescription(text(R.string.voice_mode_universal))
+                .performTouchInput { click() }
+            compose.onNodeWithText("本轮语音样例").assertIsDisplayed()
+            Assert.assertTrue(compose.onRoot().captureToImage().width > 0)
+            compose.onNodeWithContentDescription("暂停语音").performClick()
+            compose.onNodeWithText("本轮语音样例").assertDoesNotExist()
+        }
+        compose.runOnIdle { Assert.assertEquals(listOf(VoiceEntryMode.UNIVERSAL, VoiceEntryMode.UNIVERSAL), voiceStarts) }
+    }
+
     private fun inputContainerHeight(): Int =
         compose.onNodeWithTag("agent-chat-input-container", useUnmergedTree = true).fetchSemanticsNode().size.height
 
@@ -197,7 +227,10 @@ class AgentChatComposerProductionRegressionTest {
         MiuixTheme(colors = if (dark.value) darkColorScheme() else lightColorScheme()) {
             val testFocusManager = LocalFocusManager.current
             SideEffect { focusRef = testFocusManager }
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale.value)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, fontScale.value),
+                LocalBlurEnabled provides blur.value,
+            ) {
                 val currentHistory = history.value
                 SideEffect { appliedHistory = currentHistory.lastOrNull()?.content.orEmpty() }
                 Box(Modifier.width(width.value)) {
@@ -207,6 +240,12 @@ class AgentChatComposerProductionRegressionTest {
                         modelPickerState = model, history = currentHistory,
                         measuredContextTokens = measured.value, autoCompressEnabled = auto.value,
                         isStreaming = streaming.value, isPaused = paused.value,
+                        voiceState = voice.value,
+                        onStartVoiceMode = { mode ->
+                            voiceStarts += mode
+                            voice.value = VoiceModeState(mode, VoiceModePhase.Listening, transcript = "本轮语音样例")
+                        },
+                        onStopVoiceMode = { voice.value = VoiceModeState() },
                         reasoningEffort = ReasoningEffort.MEDIUM, availableReasoningEfforts = emptyList(),
                         pendingImages = emptyList(), pendingFileReferences = emptyList(), conversationMentions = mentions, messageEdit = null,
                         showEmptySuggestions = false, keepBottomAnchored = true, onBottomAnchorChanged = {},

@@ -165,6 +165,25 @@ class AgentChatViewportContractTest(unittest.TestCase):
         self.assertNotIn("colorScheme.surface)", bar.split("AgentChatInputBar(", 1)[0])
         self.assertNotIn("textureBlur", self.source)
 
+    def test_voice_panel_samples_only_the_sibling_content(self):
+        # The child VoiceReplyCard/VoiceControlCapsule sample this backdrop. Recording
+        # their Scaffold ancestor creates a cycle in the Android RenderNode tree.
+        scaffold_start = self.source.index("internal fun AgentChatScaffold(")
+        scaffold = self.source[scaffold_start:self.source.index("private data class TurnFollowState", scaffold_start)]
+        self.assertNotRegex(scaffold, r"\.layerBackdrop\s*\(")
+        self.assertIn("val chatContentBackdrop = voiceGlassBackdrop ?: streamingJumpBackdrop", scaffold)
+        self.assertEqual(list(calls(scaffold, "captureGlassBackdrop")), ["chatContentBackdrop"])
+        capture = scaffold.index(".captureGlassBackdrop(chatContentBackdrop)")
+        box = scaffold.rindex("Box(", 0, capture)
+        args_end = balanced_end(scaffold, scaffold.index("(", box), "(", ")")
+        block_start = scaffold.index("{", args_end)
+        content = scaffold[block_start + 1:balanced_end(scaffold, block_start, "{", "}")]
+        self.assertIn("AgentConversationMessages(", content)
+        self.assertIn("EmptyChatState(", content)
+        for consumer in ("AgentChatBottomBar", "StreamingJumpToBottomPill", "VoiceReplyCard", "VoiceControlCapsule"):
+            self.assertFalse(list(calls(content, consumer)), f"Capture must exclude {consumer}")
+        self.assertRegex(scaffold, r"voiceGlassBackdrop\s*=\s*voiceGlassBackdrop\b")
+
     def test_idle_reanchoring_observes_applied_geometry_and_respects_scroll_owners(self):
         anchor_call = self.messages.index("AnchorChatTailOnViewportChange(")
         callback_start = self.messages.index("{", anchor_call)
