@@ -73,7 +73,7 @@ class ExplicitConversationCreationContract(unittest.TestCase):
         self.assertLess(publish, self.launch.index("val initialPersistence = persistConversations()"))
         self.assertIn("+ taggedUserHistoryMessage", self.launch)
         self.assertIn("messages = runMessages", self.launch)
-        self.assertLess(self.launch.index("bindUsageRun(runId, conversationId, state)"), publish)
+        self.assertLess(self.launch.index("bindPreparedUsageRun(runId, conversationId, state)"), publish)
         self.assertLess(self.prepared.index("val userMessage = UserMessageUi("), self.prepared.index("launchConversationRun("))
         self.assertIn("promotePreparedConversation(sourceId, conversationId)", self.prepared)
         self.assertLess(self.promote.index("if (!bindSubAgentDraft(id)) return false"),

@@ -3358,7 +3358,7 @@ internal class AgentAppState(
         if (prepareOwner?.invoke() == false) return false
         if (consumeDraft) conversationDrafts.replace(conversationId, "")
         // A first turn has no row to look up yet; freeze receipt ownership from its send state.
-        bindUsageRun(runId, conversationId, state)
+        bindPreparedUsageRun(runId, conversationId, state)
         runConfig.contextWindow?.takeIf { it > 0 }?.let { runContextWindows[runId] = it }
         val generateVideo = runModel.supportsVideoGeneration
         val generateImage = !generateVideo && runModel.supportsImageGeneration
@@ -6205,7 +6205,11 @@ internal class AgentAppState(
         ), updateTimestamp = false)
     }
 
-    private fun bindUsageRun(runId: String, conversationId: String, sendState: AgentChatHomeUiState? = null) {
+    private fun bindUsageRun(runId: String, conversationId: String) {
+        bindPreparedUsageRun(runId, conversationId, sendState = null)
+    }
+
+    private fun bindPreparedUsageRun(runId: String, conversationId: String, sendState: AgentChatHomeUiState?) {
         // Reattachment cannot revive an invalidated run or steal a newer run's receipt ownership.
         if (runId in invalidatedUsageRuns) return
         runConversationIds[runId] = conversationId
