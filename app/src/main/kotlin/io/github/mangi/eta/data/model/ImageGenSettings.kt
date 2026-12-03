@@ -61,6 +61,16 @@ internal data class ImageGenModelPreset(
     val note: String,
 )
 
+@Serializable
+internal data class FetchedImageGenModel(
+    val id: String,
+    val displayName: String = "",
+    val ownedBy: String = "",
+) {
+    val label: String
+        get() = displayName.trim().ifEmpty { id }
+}
+
 internal object ImageGenModelPresets {
     val GEMINI: List<ImageGenModelPreset> = listOf(
         ImageGenModelPreset("gemini-nano-banana-2.1", "Nano Banana 2.1", "主力推荐 · 1K/2K/4K 与多图一致"),
@@ -210,6 +220,7 @@ internal data class ImageGenSettings(
     val doubao: DoubaoImageConfig = DoubaoImageConfig(),
     val qwen: QwenImageConfig = QwenImageConfig(),
     val siliconFlow: SiliconFlowImageConfig = SiliconFlowImageConfig(),
+    val fetchedModels: Map<String, List<FetchedImageGenModel>> = emptyMap(),
 ) {
     companion object {
         const val STANDALONE_LINK_ID = "__standalone__"

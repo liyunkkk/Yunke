@@ -10,9 +10,11 @@ import io.github.mangi.eta.agent.imagegen.GeneratedImageRecord
 import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import io.github.mangi.eta.agent.imagegen.ImageGenClient
 import io.github.mangi.eta.agent.imagegen.ImageGenException
+import io.github.mangi.eta.agent.imagegen.ImageGenModelFetcher
 import io.github.mangi.eta.agent.imagegen.ImageGenRequest
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.data.model.FetchedImageGenModel
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
 import io.github.mangi.eta.data.model.ImageGenBackend
 import io.github.mangi.eta.data.model.ImageGenCredentials
@@ -43,6 +45,8 @@ internal class ImageGenSettingsStore(
     var saving by mutableStateOf(false)
         private set
     var testing by mutableStateOf(false)
+        private set
+    var fetchingModels by mutableStateOf(false)
         private set
     var statusMessage by mutableStateOf<String?>(null)
         private set
@@ -143,6 +147,58 @@ internal class ImageGenSettingsStore(
         ImageGenBackend.DOUBAO -> credentials.doubaoApiKey
         ImageGenBackend.QWEN -> credentials.qwenApiKey
         ImageGenBackend.SILICONFLOW -> credentials.siliconFlowApiKey
+    }
+
+    fun fetchedModelsCacheKey(backend: ImageGenBackend): String {
+        val linkKey = resolvedLinkedProvider(backend)?.id
+            ?: currentLinkId(backend).trim().ifEmpty { "auto" }
+        return "${backend.wireValue}:$linkKey"
+    }
+
+    fun fetchedModelsFor(backend: ImageGenBackend): List<FetchedImageGenModel> =
+        settings.fetchedModels[fetchedModelsCacheKey(backend)].orEmpty()
+
+    fun fetchRemoteModels() {
+        if (fetchingModels) return
+        val draftSettings = settings
+        val draftCredentials = credentials
+        val backend = draftSettings.backend
+        val cacheKey = fetchedModelsCacheKey(backend)
+        scope.launch {
+            fetchingModels = true
+            statusMessage = null
+            errorMessage = null
+            try {
+                val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
+                    context = context,
+                    settingsOverride = draftSettings,
+                    credentialsOverride = draftCredentials,
+                )
+                ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl)?.let { err ->
+                    errorMessage = err
+                    return@launch
+                }
+                val models = withContext(Dispatchers.IO) {
+                    ImageGenModelFetcher.fetch(resolved)
+                }
+                if (models.isEmpty()) {
+                    errorMessage = "未拉取到可用生图模型，请检查服务端是否已启用图像模型或手动填写模型 ID"
+                    return@launch
+                }
+                val updated = settings.copy(
+                    fetchedModels = settings.fetchedModels + (cacheKey to models),
+                )
+                settings = updated
+                runCatching { ImageGenSettingsRepository.save(updated) }
+                statusMessage = "已拉取 ${models.size} 个生图模型，点击下方列表即可切换"
+            } catch (e: ImageGenException) {
+                errorMessage = e.message
+            } catch (throwable: Throwable) {
+                errorMessage = "拉取生图模型失败：${throwable.message ?: throwable.javaClass.simpleName}"
+            } finally {
+                fetchingModels = false
+            }
+        }
     }
 
     fun save() {

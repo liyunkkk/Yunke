@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.screens.imagegen
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.ImageGenModelCapability
+import io.github.mangi.eta.data.model.FetchedImageGenModel
 import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
 import io.github.mangi.eta.data.model.ImageGenBackend
@@ -90,6 +94,7 @@ internal fun ImageGenSettingsScreen(
     val presets = ImageGenModelPresets.forBackend(backend)
     val linkedOptions = store.linkedProviders[backend].orEmpty()
     val resolvedLink = store.resolvedLinkedProvider(backend)
+    val fetchedModels = store.fetchedModelsFor(backend)
 
     val currentLinkId = store.currentLinkId(backend)
     val currentApiKey = store.currentApiKey(backend)
@@ -336,6 +341,34 @@ internal fun ImageGenSettingsScreen(
                         singleLine = true,
                     )
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TextButton(
+                            text = if (store.fetchingModels) "拉取中…" else "拉取生图模型",
+                            onClick = { store.fetchRemoteModels() },
+                            enabled = !store.fetchingModels && !store.testing && !store.saving,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (fetchedModels.isNotEmpty()) {
+                            Text(
+                                text = "已同步 ${fetchedModels.size} 个",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+
+                    if (fetchedModels.isNotEmpty()) {
+                        FetchedImageModelList(
+                            models = fetchedModels,
+                            selectedModelId = currentModel.trim(),
+                            onSelect = onModelChange,
+                        )
+                    }
+
                     if (!usingLinkedProvider) {
                         when (backend) {
                             ImageGenBackend.GEMINI -> {
@@ -544,6 +577,84 @@ internal fun ImageGenSettingsScreen(
                     summary = gallerySummary,
                     onClick = onOpenGallery,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FetchedImageModelList(
+    models: List<FetchedImageGenModel>,
+    selectedModelId: String,
+    onSelect: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "点击切换生图模型",
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        models.forEach { item ->
+            val selected = item.id.equals(selectedModelId, ignoreCase = true)
+            val containerColor = if (selected) {
+                MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+            } else {
+                MiuixTheme.colorScheme.surfaceContainerHigh
+            }
+            val borderColor = if (selected) {
+                MiuixTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MiuixTheme.colorScheme.outline.copy(alpha = 0.2f)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(containerColor)
+                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                    .clickable { onSelect(item.id) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = item.label,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle = buildString {
+                        append(item.id)
+                        if (item.ownedBy.isNotBlank() && !item.id.startsWith("${item.ownedBy}/", ignoreCase = true)) {
+                            append(" · ")
+                            append(item.ownedBy)
+                        }
+                    }
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
