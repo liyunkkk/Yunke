@@ -3,13 +3,17 @@ package io.github.mangi.eta.ui.components
 import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
+import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.ErrorReconnectMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
-import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
+import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.isResumeAfterCompress
+import io.github.mangi.eta.ui.model.isRetryableFailure
+import io.github.mangi.eta.ui.model.isSteerSupplement
 import io.github.mangi.eta.ui.model.withTerminalBodiesInOrder
 
 // Bound each eagerly rendered work-process Column without dropping message data.
@@ -32,9 +36,23 @@ internal sealed interface AgentTimelineEntry {
 
 internal fun List<AgentChatMessageUi>.toTimelineEntries(): List<AgentTimelineEntry> = buildList(size) {
     val workMessages = ArrayList<AgentChatMessageUi>(WORK_PROCESS_UI_BATCH_LIMIT)
+    val deliveries = ArrayList<AgentTimelineEntry.Message>()
+    var terminal: AgentChatMessageUi? = null
+
+    fun flushDeliveries() {
+        if (deliveries.isEmpty()) return
+        addAll(deliveries)
+        deliveries.clear()
+    }
 
     fun flushWorkProcess() {
         if (workMessages.isEmpty()) return
+        val notice = terminal
+        if (notice != null && workMessages.any { it.hasDifferentKnownOwner(notice) }) {
+            // A run can resume with work and without another user bubble.
+            flushDeliveries()
+            terminal = null
+        }
         add(
             AgentTimelineEntry.WorkProcess(
                 key = "work-${workMessages.first().id}",
@@ -57,10 +75,25 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(): List<AgentTimelineEnt
             if (workMessages.size >= WORK_PROCESS_UI_BATCH_LIMIT) flushWorkProcess()
         } else {
             flushWorkProcess()
-            add(AgentTimelineEntry.Message(message))
+            val delivery = message.isPresentedFileActivity()
+            val notice = terminal
+            val startsTurn = (message is UserMessageUi && !message.isSteerSupplement()) ||
+                (notice != null && ((message is AgentMessageUi && message.content.isNotBlank()) ||
+                    (delivery && message.hasDifferentKnownOwner(notice))))
+            val endsTurn = message is SystemNoticeMessageUi ||
+                (message is ErrorReconnectMessageUi && message.isRetryableFailure())
+            // Keep cards outside work groups, after bodies and before the terminal
+            // marker (if present) and the existing footer. The source order and IDs
+            // remain untouched; a live answer can grow in front of its own card.
+            if (startsTurn || endsTurn) flushDeliveries()
+            if (startsTurn) terminal = null
+            if (endsTurn) terminal = message
+            val entry = AgentTimelineEntry.Message(message)
+            if (delivery) deliveries += entry else add(entry)
         }
     }
     flushWorkProcess()
+    flushDeliveries()
 }
 
 /** Use projected list indices, not raw message indices (work steps are grouped). */
@@ -76,6 +109,9 @@ internal fun List<AgentTimelineEntry>.userMessageIndices(): List<Int> = mapIndex
     val user = (entry as? AgentTimelineEntry.Message)?.message as? UserMessageUi
     index.takeIf { user != null && !user.isResumeAfterCompress() }
 }
+
+internal fun AgentChatMessageUi.isPresentedFileActivity(): Boolean =
+    this is ToolActivityMessageUi && toolName == PresentFilesToolCatalog.TOOL_NAME
 
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||

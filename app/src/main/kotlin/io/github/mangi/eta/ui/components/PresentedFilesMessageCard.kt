@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -92,10 +93,10 @@ internal fun PresentedFilesMessageCard(
     val colors = MiuixTheme.colorScheme
 
     val outerShape = remember(isCoui) {
-        if (isCoui) CouiShape(20.dp, 2.2f) else RoundedCornerShape(18.dp)
+        if (isCoui) CouiShape(16.dp, 2.2f) else RoundedCornerShape(16.dp)
     }
     val rowShape = remember(isCoui) {
-        if (isCoui) CouiShape(14.dp, 2.2f) else RoundedCornerShape(13.dp)
+        if (isCoui) CouiShape(11.dp, 2.2f) else RoundedCornerShape(11.dp)
     }
 
     val outerFill = when {
@@ -119,33 +120,34 @@ internal fun PresentedFilesMessageCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            // The painted card shares the assistant body's 20 dp reading inset.
+            .padding(horizontal = 20.dp, vertical = 4.dp)
             .clip(outerShape)
             .background(outerFill, outerShape)
             .border(0.6.dp, outerBorder, outerShape)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
             .semantics {
                 contentDescription = if (items.isNotEmpty()) "交付了 ${items.size} 个文件" else "文件交付卡片"
-            },
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            }
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // 顶栏：[3D 立方体图标] 交付了 N 个文件
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (isFailed) {
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
                     tint = Color(0xFFDC2626),
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             } else {
                 DeliverableCubeIcon(
                     color = colors.onSurface,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             val headerTitle = when {
@@ -157,7 +159,8 @@ internal fun PresentedFilesMessageCard(
                 text = headerTitle,
                 style = MiuixTheme.textStyles.body2.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                 ),
                 color = colors.onSurface,
                 maxLines = 1,
@@ -265,6 +268,7 @@ private fun PresentedFileRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(rowShape)
             .background(rowFill, rowShape)
             .border(0.5.dp, rowBorder, rowShape)
@@ -274,7 +278,7 @@ private fun PresentedFileRow(
                 indication = null,
                 onClick = ::openFile,
             )
-            .padding(horizontal = 11.dp, vertical = 10.dp),
+            .padding(start = 8.dp, top = 6.dp, end = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PresentedFileIconBadge(
@@ -282,7 +286,7 @@ private fun PresentedFileRow(
             dark = dark,
         )
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
         Column(
             modifier = Modifier.weight(1f),
@@ -292,27 +296,28 @@ private fun PresentedFileRow(
                 text = item.fileName,
                 style = MiuixTheme.textStyles.body2.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                 ),
                 color = colors.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
-                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
+                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp, lineHeight = 14.sp),
                 color = colors.onSurfaceVariantSummary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         Box {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(width = 30.dp, height = 36.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .clickable(
                         role = Role.Button,
@@ -390,7 +395,7 @@ private fun PresentedFileIconBadge(
     dark: Boolean,
 ) {
     val context = LocalContext.current
-    val badgeShape = RoundedCornerShape(11.dp)
+    val badgeShape = RoundedCornerShape(8.dp)
 
     if (item.isImage) {
         var thumb by remember(item.resolvedPath) { mutableStateOf<ImageBitmap?>(null) }
@@ -406,7 +411,7 @@ private fun PresentedFileIconBadge(
                 contentDescription = item.fileName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(34.dp)
                     .clip(badgeShape)
                     .border(
                         0.5.dp,
@@ -424,7 +429,7 @@ private fun PresentedFileIconBadge(
 
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(34.dp)
             .clip(badgeShape)
             .background(boxBg, badgeShape)
             .border(0.6.dp, boxBorder, badgeShape),

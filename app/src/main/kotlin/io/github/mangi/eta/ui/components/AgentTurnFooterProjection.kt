@@ -82,6 +82,14 @@ internal fun List<AgentTimelineRow>.turnFooters(
                     }
                     afterRowKey = row.key
                 }
+                is ToolActivityMessageUi -> {
+                    val notice = terminal
+                    // A retry can start with a delivery and no ordinary work group.
+                    if (notice != null && message.isPresentedFileActivity() && message.hasDifferentKnownOwner(notice)) {
+                        flush(includeOpenTurn = true)
+                    }
+                    afterRowKey = row.key
+                }
                 else -> afterRowKey = row.key
             }
             is AgentTimelineRow.WorkHeader -> {
@@ -105,7 +113,7 @@ internal fun List<AgentTimelineRow>.turnFooters(
  * footer until the next answer/user boundary. Stable runtime IDs let us close
  * a prior footer before a new run's first work row without guessing adjacency.
  */
-private fun AgentChatMessageUi.hasDifferentKnownOwner(notice: AgentChatMessageUi): Boolean {
+internal fun AgentChatMessageUi.hasDifferentKnownOwner(notice: AgentChatMessageUi): Boolean {
     val owner = when (this) {
         is ThinkingMessageUi -> FOOTER_THINKING_ID.matchEntire(id)?.groupValues?.get(1)
         is ToolActivityMessageUi -> FOOTER_TOOL_ID.matchEntire(id)?.groupValues?.get(1)
