@@ -38,6 +38,7 @@ sealed interface AgentHomeAction {
     data object OpenSystemEnhance : AgentHomeAction
     data object OpenSettings : AgentHomeAction
     data object OpenBrowser : AgentHomeAction
+    data class SlashCommand(val id: SlashCommandId) : AgentHomeAction
     data class EditAssistant(val id: String) : AgentHomeAction
     data object ExpandRunTrace : AgentHomeAction
 }
@@ -63,6 +64,7 @@ sealed interface AgentChatAction {
     data object AbortPausedRun : AgentChatAction
     data class AssistantSelected(val id: String) : AgentChatAction
     data object OpenBrowser : AgentChatAction
+    data class SlashCommand(val id: SlashCommandId) : AgentChatAction
     data class EditAssistant(val id: String) : AgentChatAction
     data class ImageAttached(val uri: String) : AgentChatAction
     data class VideoAttached(val uri: String) : AgentChatAction

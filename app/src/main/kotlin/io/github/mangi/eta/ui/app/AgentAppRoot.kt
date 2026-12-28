@@ -64,6 +64,7 @@ import io.github.mangi.eta.ui.AgentTaskSurfacePrompt
 import io.github.mangi.eta.ui.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.HapticsSettingsScreen
 import io.github.mangi.eta.ui.ErrorReconnectSettingsScreen
+import io.github.mangi.eta.ui.CompressConversationDialog
 import io.github.mangi.eta.ui.ContextCompressionSettingsScreen
 import io.github.mangi.eta.ui.SettingsScreen
 import io.github.mangi.eta.ui.SystemTakeoverSettingsScreen
@@ -81,6 +82,7 @@ import io.github.mangi.eta.ui.model.AgentSystemEnhanceAction
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
 import io.github.mangi.eta.ui.model.PermissionHealthAction
+import io.github.mangi.eta.ui.model.SlashCommandId
 import io.github.mangi.eta.ui.navigation.AgentNavigator
 import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.pages.providers.ModelProviderDetailScreen
@@ -278,6 +280,7 @@ internal fun AgentAppRoot(
     var conversationExportMarkdownId by rememberSaveable { mutableStateOf<String?>(null) }
     var conversationExportMarkdownTitle by rememberSaveable { mutableStateOf("") }
     var conversationExportMarkdownConfirmation by rememberSaveable { mutableStateOf(false) }
+    var showSlashCompressDialog by remember { mutableStateOf(false) }
 
     val conversationExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -432,6 +435,35 @@ internal fun AgentAppRoot(
             browserSheetVisible = true
         } else {
             navigator.push(route)
+        }
+    }
+
+    // 斜杠面板内置命令：全部复用现有动作入口，不新写动作逻辑。
+    fun handleSlashCommand(id: SlashCommandId) {
+        when (id) {
+            SlashCommandId.STOP -> agentState.pauseCurrentRun()
+            SlashCommandId.COMPACT -> showSlashCompressDialog = true
+            SlashCommandId.TERMINAL -> pushRoute(AppRoute.Terminal)
+            SlashCommandId.BROWSER -> pushRoute(AppRoute.Browser)
+            SlashCommandId.EXPORT -> {
+                val conversationId = agentState.conversationPaneState.selectedConversationId
+                if (conversationId == null) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.slash_command_export_unavailable),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else if (conversationExportMarkdownId != null) {
+                    Toast.makeText(context, "已有会话导出任务，请等待完成。", Toast.LENGTH_SHORT).show()
+                } else {
+                    conversationExportMarkdownId = conversationId
+                    conversationExportMarkdownTitle = agentState.conversationPaneState.conversations
+                        .find { it.id == conversationId }?.title
+                        ?.ifBlank { context.getString(R.string.conversation_unnamed) }
+                        ?: context.getString(R.string.conversation_unnamed)
+                    conversationExportMarkdownConfirmation = true
+                }
+            }
         }
     }
 
@@ -688,6 +720,7 @@ internal fun AgentAppRoot(
                                 AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
                                 AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
                                 AgentHomeAction.OpenBrowser -> pushRoute(AppRoute.Browser)
+                                is AgentHomeAction.SlashCommand -> handleSlashCommand(action.id)
                                 is AgentHomeAction.EditAssistant -> pushRoute(AppRoute.AssistantEdit(action.id))
                                 AgentHomeAction.ExpandRunTrace -> Unit
                             }
@@ -730,6 +763,7 @@ internal fun AgentAppRoot(
                                 AgentChatAction.AbortPausedRun -> stopMainReply()
                                 is AgentChatAction.AssistantSelected -> agentState.selectAssistant(action.id)
                                 AgentChatAction.OpenBrowser -> pushRoute(AppRoute.Browser)
+                                is AgentChatAction.SlashCommand -> handleSlashCommand(action.id)
                                 is AgentChatAction.EditAssistant -> pushRoute(AppRoute.AssistantEdit(action.id))
                                 is AgentChatAction.ImageAttached -> agentState.attachImage(action.uri)
                                 is AgentChatAction.VideoAttached -> agentState.attachVideo(action.uri)
@@ -1333,6 +1367,15 @@ internal fun AgentAppRoot(
             },
         )
     }
+
+    CompressConversationDialog(
+        show = showSlashCompressDialog,
+        isCompressing = shellHomeState.isCompressingContext || shellHomeState.isWaitingForCompression,
+        onDismiss = { showSlashCompressDialog = false },
+        onConfirm = { providerId, modelId, onFinished ->
+            agentState.compressCurrentConversation(providerId, modelId, onFinished)
+        },
+    )
 
     if (conversationExportMarkdownConfirmation) {
         AdaptiveConfirmDialog(

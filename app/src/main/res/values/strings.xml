@@ -1690,4 +1690,13 @@
   <string name="scheduled_notification_gui_ready_title">Ready to run: %1$s</string>
   <string name="scheduled_action_run_now">Run now</string>
   <string name="scheduled_action_stop">Stop</string>
+  <string name="slash_command_stop">Stop current reply</string>
+  <string name="slash_command_stop_description">Stop the reply that is currently running</string>
+  <string name="slash_command_compact_description">Summarize and compress the conversation context</string>
+  <string name="slash_command_terminal_description">Open the built-in terminal</string>
+  <string name="slash_command_browser_description">Open the built-in browser</string>
+  <string name="slash_command_export_description">Export this conversation as Markdown</string>
+  <string name="slash_command_export_unavailable">No conversation content to export yet</string>
+  <string name="slash_panel_no_match">No matching commands or skills</string>
+  <string name="slash_skill_no_description">No description</string>
 </resources>

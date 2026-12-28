@@ -133,6 +133,8 @@ import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.liveContextUsage
 import io.github.mangi.eta.ui.model.ConversationMentionInputUi
 import io.github.mangi.eta.ui.model.SkillSlashMention
+import io.github.mangi.eta.ui.model.SlashCommandId
+import io.github.mangi.eta.ui.model.SlashCommands
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
 import kotlin.math.roundToInt
@@ -194,6 +196,8 @@ internal fun AgentChatInputBar(
     onModelSelected: (String, String) -> Unit,
     onSubmit: (String) -> Unit,
     onStop: () -> Unit,
+    /** 斜杠面板内置命令入口；null 时不展示内置命令（如悬浮窗）。 */
+    onSlashCommand: ((SlashCommandId) -> Unit)? = null,
     onContinue: () -> Unit = {},
     onAbortPausedRun: () -> Unit = {},
     isPaused: Boolean = false,
@@ -324,10 +328,31 @@ internal fun AgentChatInputBar(
             .takeIf { textFieldState.selection.collapsed }
         val skillQuery = SkillSlashMention.queryAtCursor(draftText, textFieldState.selection.end)
             .takeIf { textFieldState.selection.collapsed }
-        SkillSlashMentionPanel(
+        SlashMentionPanel(
             skills = availableSkills,
             query = skillQuery?.query,
             selectedIds = SkillSlashMention.selectedIds(draftText),
+            commands = if (onSlashCommand == null || skillQuery == null) {
+                emptyList()
+            } else {
+                SlashCommands.candidates(
+                    query = skillQuery.query,
+                    isStreaming = isStreaming,
+                    canCompact = history.isNotEmpty() && !isCompressingContext,
+                    canExport = history.isNotEmpty(),
+                )
+            },
+            onCommand = { commandId ->
+                val query = skillQuery
+                if (query != null && onSlashCommand != null) {
+                    val end = textFieldState.selection.end
+                    textFieldState.edit {
+                        replace(query.start, end, "")
+                        selection = TextRange(query.start)
+                    }
+                    onSlashCommand(commandId)
+                }
+            },
             onSelect = { skill ->
                 val query = skillQuery
                 if (query != null) {

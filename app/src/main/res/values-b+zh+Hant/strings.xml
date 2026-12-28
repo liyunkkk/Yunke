@@ -1651,4 +1651,13 @@
   <string name="scheduled_notification_gui_ready_title">排程任務就緒：%1$s</string>
   <string name="scheduled_action_run_now">立即試跑</string>
   <string name="scheduled_action_stop">停止執行</string>
+  <string name="slash_command_stop">停止目前回覆</string>
+  <string name="slash_command_stop_description">立即停止正在產生的回覆</string>
+  <string name="slash_command_compact_description">摘要壓縮對話上下文</string>
+  <string name="slash_command_terminal_description">開啟內建終端機</string>
+  <string name="slash_command_browser_description">開啟內建瀏覽器</string>
+  <string name="slash_command_export_description">把目前對話匯出為 Markdown</string>
+  <string name="slash_command_export_unavailable">暫無可匯出的對話內容</string>
+  <string name="slash_panel_no_match">沒有符合的命令或 Skill</string>
+  <string name="slash_skill_no_description">無描述</string>
 </resources>

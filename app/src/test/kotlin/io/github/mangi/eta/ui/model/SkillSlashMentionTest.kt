@@ -33,6 +33,31 @@ class SkillSlashMentionTest {
         assertEquals(setOf("a", "b"), SkillSlashMention.selectedIds("/skill:a do /skill:b"))
     }
 
+    @Test fun fullWidthSlashTriggersAndGuardsHold() {
+        assertEquals(SkillSlashQuery(0, ""), SkillSlashMention.queryAtCursor("／", 1))
+        assertEquals(SkillSlashQuery(2, "压缩"), SkillSlashMention.queryAtCursor("请 ／压缩", 5))
+        assertEquals(SkillSlashQuery(0, "browser"), SkillSlashMention.queryAtCursor("／skill:browser", 14))
+        // 路径、URL、邮箱与句中斜杠不触发。
+        assertNull(SkillSlashMention.queryAtCursor("open /usr/bin", 13))
+        assertNull(SkillSlashMention.queryAtCursor("see https://example.com/path", 28))
+        assertNull(SkillSlashMention.queryAtCursor("mail a/b@example.com", 20))
+        assertNull(SkillSlashMention.queryAtCursor("and/or", 6))
+        assertNull(SkillSlashMention.queryAtCursor("/foo:bar", 8))
+    }
+
+    @Test fun candidatesRankByFuzzyScore() {
+        val skills = listOf(
+            skill("web-search", "Web Search"),
+            skill("browser", "Browser"),
+            skill("notes", "Notes", "browse the web"),
+        )
+        // 前缀命中排最前，描述包含次之。
+        assertEquals(listOf("browser", "notes"), SkillSlashMention.candidates(skills, "brow", emptySet()).map { it.id })
+        // 子序列命中。
+        assertEquals(listOf("web-search"), SkillSlashMention.candidates(skills, "wsrh", emptySet()).map { it.id })
+        assertTrue(SkillSlashMention.candidates(skills, "zzzz", emptySet()).isEmpty())
+    }
+
     @Test fun tokenIsExplicitAndCanBeAppended() {
         assertEquals("/skill:browser ", SkillSlashMention.token("browser"))
         assertTrue(SkillSlashMention.queryAtCursor("use /skill:browser ", 20) == null)

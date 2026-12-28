@@ -1655,4 +1655,13 @@
   <string name="scheduled_notification_gui_ready_title">定时任务就绪：%1$s</string>
   <string name="scheduled_action_run_now">立即试跑</string>
   <string name="scheduled_action_stop">停止运行</string>
+  <string name="slash_command_stop">停止当前回复</string>
+  <string name="slash_command_stop_description">立即停止正在生成的回复</string>
+  <string name="slash_command_compact_description">摘要压缩对话上下文</string>
+  <string name="slash_command_terminal_description">打开内置终端</string>
+  <string name="slash_command_browser_description">打开内置浏览器</string>
+  <string name="slash_command_export_description">把当前对话导出为 Markdown</string>
+  <string name="slash_command_export_unavailable">暂无可导出的对话内容</string>
+  <string name="slash_panel_no_match">没有匹配的命令或 Skill</string>
+  <string name="slash_skill_no_description">无描述</string>
 </resources>
