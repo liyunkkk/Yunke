@@ -88,7 +88,7 @@ class AgentToolRequirementsTest {
     private fun catalog(root: Boolean, virtualDisplay: Boolean = false) = AgentToolCatalog.build(
         terminalTools = true, browserTools = true, deviceDirectTools = true,
         deviceSensitiveReadTools = true, deviceSensitiveActionTools = true,
-        skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true, imageGenTools = true,
+        skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true, mindTools = true, imageGenTools = true,
         capabilities = AgentToolCapabilities(rootAvailable = root, virtualDisplay = virtualDisplay),
     )
 

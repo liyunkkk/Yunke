@@ -51,6 +51,8 @@ internal object Prefs {
         const val AGENT_AUTO_COMPRESS_ENABLED = "agent_auto_compress_enabled"
         /** 子代理轮询退避门禁；默认关闭，需在子代理设置页显式开启。 */
         const val SUBAGENT_POLL_GUARD = "agent_subagent_poll_guard"
+        /** Mind 主动记忆总开关；默认关闭，开启后记忆卷才会被模型读写。 */
+        const val AGENT_MIND_ENABLED = "agent_mind_enabled"
         /** 模型请求重试次数；仅支持 0/3/5/8，默认 3。 */
         const val MODEL_RETRY_COUNT = "model_retry_count"
         /** 模型请求重试退避是否叠加 ±20% 抖动；默认开启。 */
@@ -99,6 +101,7 @@ internal object Prefs {
             AGENT_THINKING_ENABLED to true,
             AGENT_AUTO_COMPRESS_ENABLED to false,
             SUBAGENT_POLL_GUARD to false,
+            AGENT_MIND_ENABLED to false,
             MODEL_RETRY_JITTER to false,
             AGENT_COMPRESS_CUSTOM_MODEL_ENABLED to false,
             HAPTIC_TOUCH_FEEDBACK to true,
@@ -117,6 +120,7 @@ internal object Prefs {
             AGENT_THINKING_ENABLED,
             AGENT_AUTO_COMPRESS_ENABLED,
             SUBAGENT_POLL_GUARD,
+            AGENT_MIND_ENABLED,
             MODEL_RETRY_JITTER,
             AGENT_COMPRESS_CUSTOM_MODEL_ENABLED,
             HAPTIC_TOUCH_FEEDBACK,
@@ -199,6 +203,10 @@ internal object Prefs {
         val preferences = if (key in Keys.LOCAL_AGENT_KEYS) localAgent ?: remote else remote
         return preferences?.getBoolean(key, default) ?: default
     }
+
+    /** Mind 主动记忆总开关，默认关；读取异常时 fail-closed。 */
+    fun isMindEnabled(): Boolean =
+        runCatching { isEnabled(Keys.AGENT_MIND_ENABLED) }.getOrDefault(false)
 
 
     fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)

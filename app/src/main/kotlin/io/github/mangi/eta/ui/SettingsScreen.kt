@@ -290,6 +290,15 @@ internal fun SettingsScreen(
                         onClick = { onNavigate(AppRoute.Memory) },
                     )
                     RowDivider()
+                    SwitchPref(
+                        context = context,
+                        prefs = agentPrefs,
+                        title = stringResource(R.string.mind_settings_title),
+                        summary = stringResource(R.string.mind_settings_summary),
+                        key = Prefs.Keys.AGENT_MIND_ENABLED,
+                        icon = Icons.Rounded.Psychology,
+                    )
+                    RowDivider()
                     ArrowPreference(
                         title = stringResource(R.string.route_skills),
                         startAction = { PreferenceIcon(icon = Icons.Rounded.Extension) },

@@ -55,6 +55,10 @@ internal class AgentTraceFormatter(
             "cancel_task" -> "取消子代理任务"
             "memory_get" -> summarizeMemoryGetArguments(toolCall.argumentsJson)
             "memory_write" -> summarizeMemoryWriteArguments(toolCall.argumentsJson)
+            "mind_read" -> "读取主动记忆卷"
+            "mind_update" -> "更新主动记忆卷"
+            "mind_write_brief" -> "保存探索笔记"
+            "mind_forget" -> "遗忘主动记忆"
             "skills_list" -> "查看技能列表"
             "skills_read" -> "读取技能"
             "skills_read_resource" -> "读取技能资源"
@@ -301,6 +305,12 @@ internal class AgentTraceFormatter(
             }
             "memory_get", "memory_write" ->
                 json?.let { summarizeMemoryResult(toolName, it) } ?: "完成"
+            "mind_read" -> "已读取主动记忆卷"
+            "mind_update" -> "已更新主动记忆卷"
+            "mind_write_brief" -> "已保存探索笔记"
+            "mind_forget" -> json?.let {
+                "已遗忘 ${it.optInt("removed_entries")} 条记忆"
+            } ?: "已遗忘主动记忆"
             "delegate_task", "get_task_result", "continue_task", "cancel_task" -> summarizeSubAgentResult(json)
             "search_apps" -> json?.let(::summarizeSearchAppsResult) ?: "完成"
             "launch_app" -> json?.let(::summarizeLaunchAppResult) ?: "已打开"

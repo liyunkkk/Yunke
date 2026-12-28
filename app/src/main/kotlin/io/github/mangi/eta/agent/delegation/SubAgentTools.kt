@@ -16,6 +16,8 @@ internal object SubAgentTools {
         "search_calendar_events", "search_contacts", "search_call_history", "search_messages",
         "search_downloads", "search_personal_orders", "search_qq_chat_images", "search_wechat_chat_images",
         "read_file", "list_directory", "skills_list", "skills_read", "skills_read_resource", "memory_get",
+        // 与 memory_get/memory_write 同策略：子智能体只读 Mind 卷，写入类不给。
+        "mind_read",
     )
     fun allows(name: String) = name in readOnly
     fun filter(catalog: JSONArray) = JSONArray().also { out ->

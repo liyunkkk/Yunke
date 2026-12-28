@@ -14,6 +14,7 @@ import io.github.mangi.eta.core.AppFileLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.datastore.SettingsDataStore
+import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
@@ -87,6 +88,7 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         AppFileLogger.install(this)
         io.github.mangi.eta.ui.components.ComposeSystemTrace.install()
         AgentMemoryRepository.init(this)
+        MindVaultRepository.init(this)
         ProviderRepository.init(this)
         AssistantRepository.init(this)
         McpServerRepository.init(this)

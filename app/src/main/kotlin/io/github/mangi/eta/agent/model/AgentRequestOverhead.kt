@@ -52,6 +52,7 @@ internal object AgentRequestOverhead {
             skillGitHubDiscovery = true,
             skillGitHubInstall = true,
             memoryTools = memoryContext.enabled,
+            mindTools = memoryContext.mindEnabled,
             disabledTools = Prefs.disabledTools(),
             capabilities = capabilities,
         )

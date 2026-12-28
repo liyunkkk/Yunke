@@ -124,6 +124,10 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "list_directory" -> R.string.tool_list_directory
     "memory_get" -> R.string.tool_memory_get
     "memory_write" -> R.string.tool_memory_write
+    "mind_read" -> R.string.tool_mind_read
+    "mind_update" -> R.string.tool_mind_update
+    "mind_write_brief" -> R.string.tool_mind_write_brief
+    "mind_forget" -> R.string.tool_mind_forget
     "subagent" -> R.string.tool_subagent
     "subagent_profile" -> R.string.tool_subagent_profile
     "set_alarm" -> R.string.tool_set_alarm

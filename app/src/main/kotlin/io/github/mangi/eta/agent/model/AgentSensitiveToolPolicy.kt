@@ -50,6 +50,11 @@ internal object AgentSensitiveToolPolicy {
         "set_setting",
         "memory_get",
         "memory_write",
+        // Mind 卷参数与结果含个人记忆内容；原始结果不进入持久会话。
+        "mind_read",
+        "mind_update",
+        "mind_write_brief",
+        "mind_forget",
         // 参数可能携带供应商密钥与端点；原始结果不进入持久会话。
         "eta_manage_models",
         // 参数可能携带 MCP 服务器的端点与 Bearer 密钥；原始结果不进入持久会话。

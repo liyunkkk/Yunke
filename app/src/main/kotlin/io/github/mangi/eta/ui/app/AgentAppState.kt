@@ -886,9 +886,18 @@ internal class AgentAppState(
                 .filter { SkillCompatibilityChecker.evaluate(it).available },
         )
         val memoryContext = if (assistant.memoryEnabled) {
+            val mindEnabled = Prefs.isMindEnabled()
             AgentMemoryContextBuilder.build(
                 snapshot = AgentMemoryRepository.snapshot(assistant.id),
                 contextWindow = config.contextWindow,
+                mindEnabled = mindEnabled,
+                mindIndex = if (mindEnabled) {
+                    runCatching {
+                        io.github.mangi.eta.data.mind.MindVaultRepository.promptIndex(assistant.id)
+                    }.getOrDefault("")
+                } else {
+                    ""
+                },
             )
         } else {
             AgentMemoryContext.DISABLED
@@ -7543,6 +7552,10 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                 tools = listOf(
                     ToolItemUi("memory_get", context.getString(R.string.tool_ui_read_memory_979135), context.getString(R.string.tool_ui_paged_to_read_or_retrieve_long_term_memory_in_me_88afc4)),
                     ToolItemUi("memory_write", context.getString(R.string.tool_ui_organize_memory_2b08eb), context.getString(R.string.tool_ui_partially_update_append_or_clear_long_term_memor_c1bab6)),
+                    ToolItemUi("mind_read", context.getString(R.string.tool_mind_read), context.getString(R.string.tool_mind_read_description)),
+                    ToolItemUi("mind_update", context.getString(R.string.tool_mind_update), context.getString(R.string.tool_mind_update_description)),
+                    ToolItemUi("mind_write_brief", context.getString(R.string.tool_mind_write_brief), context.getString(R.string.tool_mind_write_brief_description)),
+                    ToolItemUi("mind_forget", context.getString(R.string.tool_mind_forget), context.getString(R.string.tool_mind_forget_description)),
                 ),
             ),
             ToolGroupUi(

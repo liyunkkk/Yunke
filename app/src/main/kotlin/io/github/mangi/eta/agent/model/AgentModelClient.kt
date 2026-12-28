@@ -178,6 +178,7 @@ internal object AgentModelClient {
         fun toolsFor(
             capabilities: AgentToolCapabilities,
             memoryEnabled: Boolean = memoryContext.enabled,
+            mindEnabled: Boolean = memoryContext.mindEnabled,
         ): JSONArray {
             val tools = AgentToolCatalog.build(
                 terminalTools = config.terminalTools,
@@ -188,6 +189,7 @@ internal object AgentModelClient {
                 skillGitHubDiscovery = true,
                 skillGitHubInstall = true,
                 memoryTools = memoryEnabled,
+                mindTools = mindEnabled,
                 disabledTools = Prefs.disabledTools(),
                 capabilities = capabilities,
             )
@@ -259,7 +261,7 @@ internal object AgentModelClient {
                     messages.put(index, systemMessages.getJSONObject(index))
                 }
                 promptRootAvailable = capabilities.rootAvailable
-                toolsFor(capabilities, nextMemoryContext.enabled)
+                toolsFor(capabilities, nextMemoryContext.enabled, nextMemoryContext.mindEnabled)
             },
         )
         val result = try {

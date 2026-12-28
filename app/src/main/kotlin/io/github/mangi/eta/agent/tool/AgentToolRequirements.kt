@@ -36,6 +36,7 @@ internal object AgentToolRequirements {
             "set_alarm", "set_timer", "device_status", "media_control", "set_volume",
             "search_notification_history", "recent_app_activity", "app_usage_summary",
             "get_current_location", "get_device_environment", "memory_get", "memory_write",
+            "mind_read", "mind_update", "mind_write_brief", "mind_forget",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
             "get_assistant_config", "update_assistant_config", "web_search", "fetch_url",

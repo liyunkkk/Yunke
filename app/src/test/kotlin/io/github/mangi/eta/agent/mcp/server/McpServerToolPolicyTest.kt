@@ -22,6 +22,8 @@ class McpServerToolPolicyTest {
         val excluded = setOf(
             "app_functions", "ask_user", "todowrite", "text_to_speech",
             "memory_get", "memory_write",
+            // Mind 记忆卷不外露，与 app_functions 同待遇完全排除。
+            "mind_read", "mind_update", "mind_write_brief", "mind_forget",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github", "skills_install_local",
             "generate_image", "get_assistant_config", "update_assistant_config",

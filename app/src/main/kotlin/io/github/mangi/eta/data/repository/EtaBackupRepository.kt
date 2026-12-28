@@ -32,6 +32,7 @@ import io.github.mangi.eta.data.db.ProviderEntity
 import io.github.mangi.eta.data.db.ProviderModelEntity
 import io.github.mangi.eta.data.db.ProviderWithModelsSeed
 import io.github.mangi.eta.data.db.SkillRegistryEntity
+import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.model.AssistantPrompt
 import java.io.File
 import java.io.InputStream
@@ -65,6 +66,12 @@ internal data class EtaBackupDocument(
     val folders: List<ConversationFolderEntity> = emptyList(),
     val memoryMd: String = "",
     val assistantMemories: Map<String, String> = emptyMap(),
+    /**
+     * Mind 卷（FOCUS/RAPPORT/briefs/墓碑），按助手隔离；MEMORY 卷不重复存，走 assistantMemories。
+     * null = 旧备份无此字段，导入时保留现有卷；非 null（含空 map）为全量替换。
+     * 不升 SCHEMA_VERSION：旧版靠 ignoreUnknownKeys 忽略，恢复时丢 Mind 卷。
+     */
+    val assistantMindVolumes: Map<String, Map<String, String>>? = null,
     val assistants: AssistantBackupSnapshot? = null,
     val assistantAvatars: Map<String, String> = emptyMap(),
     val skillRegistry: List<SkillRegistryEntity> = emptyList(),
@@ -556,6 +563,7 @@ internal object EtaBackupRepository {
             folders = conversations.folders(),
             memoryMd = AgentMemoryRepository.snapshot(AssistantPrompt.DEFAULT_ID).content,
             assistantMemories = AgentMemoryRepository.exportAll(),
+            assistantMindVolumes = MindVaultRepository.exportAll(),
             assistants = if (AssistantRepository.isReady()) AssistantRepository.exportSnapshot() else null,
             assistantAvatars = if (AssistantRepository.isReady()) encodeFiles(AssistantRepository.exportAvatars()) else emptyMap(),
             skillRegistry = database.skillDao().registryEntries(),
@@ -627,6 +635,7 @@ internal object EtaBackupRepository {
             }
         }
         AgentMemoryRepository.importAll(document.assistantMemories, document.memoryMd)
+        document.assistantMindVolumes?.let { MindVaultRepository.importAll(it) }
         if (document.schemaVersion >= 2) {
             if (AssistantRepository.isReady()) {
                 document.assistants?.let(AssistantRepository::importSnapshot)
@@ -751,6 +760,29 @@ internal object EtaBackupRepository {
             }
         }
         document.assistantMemories.keys.forEach { io.github.mangi.eta.data.model.AssistantStorage.id(it) }
+        document.assistantMindVolumes?.let { volumes ->
+            require(volumes.size <= 1_000) { "Mind 卷助手数量超过限制" }
+            var mindBytes = 0L
+            volumes.forEach { (assistantId, files) ->
+                io.github.mangi.eta.data.model.AssistantStorage.id(assistantId)
+                require(files.size <= 67) { "Mind 卷文件过多" }
+                files.forEach { (key, content) ->
+                    val limit = when {
+                        key == "focus" -> 128 * 1024
+                        key == "rapport" -> 64 * 1024
+                        key == "tombstones" -> 256 * 1024
+                        key.startsWith("briefs/") &&
+                            MindVaultRepository.isValidBriefSlug(key.removePrefix("briefs/")) ->
+                            MindVaultRepository.MAX_BRIEF_BYTES
+                        else -> throw EtaBackupException("Mind 备份存在未知条目：$key")
+                    }
+                    val bytes = content.toByteArray(Charsets.UTF_8).size
+                    require(bytes <= limit) { "Mind 卷文件超过限制：$key" }
+                    mindBytes += bytes
+                    require(mindBytes <= 8L * 1024 * 1024) { "Mind 卷总量超过限制" }
+                }
+            }
+        }
         BackupSubAgentConfig.validateExternalPreferences(document.agentPreferences, ConversationSubAgentPreferences())
         val mcpIds = document.mcpServers.map { it.id }
         if (mcpIds.size != mcpIds.toSet().size || mcpIds.any(String::isBlank)) {

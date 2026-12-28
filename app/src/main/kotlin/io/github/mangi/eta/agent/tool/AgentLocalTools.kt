@@ -16,6 +16,8 @@ import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
+import io.github.mangi.eta.agent.mind.MindToolsExecutor
+import io.github.mangi.eta.agent.model.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.AgentModelClient
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
@@ -557,6 +559,7 @@ internal class AgentLocalTools(
                 "todowrite" -> textResult(todoWrite(args))
                 "memory_get" -> textResult(memoryGet(args))
                 "memory_write" -> textResult(memoryWrite(args))
+                in AgentMindToolCatalog.names -> textResult(mindTool(toolCall.name, args))
                 "skills_list" -> textResult(skillsList(args))
                 "skills_read" -> textResult(skillsRead(args))
                 "skills_read_resource" -> textResult(skillsReadResource(args))
@@ -642,12 +645,31 @@ internal class AgentLocalTools(
     }
 
     private fun memoryToolPermissionError(toolName: String): AgentModelClient.ToolResult? {
-        if (toolName !in MEMORY_TOOL_NAMES || (memoryToolsEnabled?.invoke() ?: AgentMemoryRepository.isEnabled(memoryAssistantId))) return null
+        val memoryEnabled = memoryToolsEnabled?.invoke()
+            ?: AgentMemoryRepository.isEnabled(memoryAssistantId)
+        if (toolName in AgentMindToolCatalog.names) {
+            // Mind 需总开关与助手记忆同时开启；外部 MCP 会话 memoryToolsEnabled 恒 false，天然排除。
+            if (memoryEnabled && Prefs.isMindEnabled()) return null
+            return AgentModelClient.ToolResult(
+                content = errorResult("MIND_DISABLED", "主动记忆已关闭，本次未执行"),
+                sensitive = true,
+            )
+        }
+        if (toolName !in MEMORY_TOOL_NAMES || memoryEnabled) return null
         return AgentModelClient.ToolResult(
             content = errorResult("MEMORY_DISABLED", "当前助手未启用记忆"),
             sensitive = true,
         )
     }
+
+    private fun mindTool(toolName: String, args: JSONObject): String =
+        MindToolsExecutor(
+            assistantId = memoryAssistantId,
+            enabled = {
+                Prefs.isMindEnabled() &&
+                    (memoryToolsEnabled?.invoke() ?: AgentMemoryRepository.isEnabled(memoryAssistantId))
+            },
+        ).execute(toolName, args)
 
     private fun memoryGet(args: JSONObject): String = try {
         val result = AgentMemoryRepository.read(

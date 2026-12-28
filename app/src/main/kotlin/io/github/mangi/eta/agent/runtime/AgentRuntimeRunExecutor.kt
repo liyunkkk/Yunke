@@ -36,6 +36,7 @@ import io.github.mangi.eta.agent.tool.ToolExecutionDecision
 import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AssistantRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
@@ -132,7 +133,7 @@ internal class AgentRuntimeRunExecutor(
             val skillContext = SkillContext(installedSkills = runSkillEntries)
             val memoryEnabled = assistant.memoryEnabled
             val memoryContext = if (memoryEnabled) runCatching {
-                AgentMemoryContextBuilder.build(AgentMemoryRepository.snapshot(assistant.id), request.config.contextWindow)
+                buildMemoryContext(assistant.id, request.config.contextWindow)
             }.getOrElse { throwable ->
                 AndroidAgentLogger.warnThrottled("agent_memory_context_failed") { "Agent memory context unavailable: type=${throwable.safeLogType()}" }
                 AgentMemoryContextBuilder.empty(request.config.contextWindow)
@@ -279,6 +280,7 @@ internal class AgentRuntimeRunExecutor(
                                 deviceDirectTools = allowDirect && currentPermissions().deviceDirectTools,
                                 deviceSensitiveReadTools = allowSensitiveRead && currentPermissions().deviceSensitiveReadTools,
                                 memoryTools = memoryEnabled,
+                                mindTools = memoryEnabled && Prefs.isMindEnabled(),
                                 disabledTools = Prefs.disabledTools(),
                                 capabilities = AgentToolCapabilities.capture(appContext).copy(virtualDisplay = runVirtualDisplay())))
                             return SubAgentRunner.run(config, prompt, readTools, executor, controller,
@@ -506,7 +508,7 @@ internal class AgentRuntimeRunExecutor(
                 memoryContextProvider = {
                     val current = requireNotNull(AssistantRepository.currentProfile(assistant.id)) { "任务所属助手已删除" }
                     if (!current.memoryEnabled) AgentMemoryContext.DISABLED
-                    else runCatching { AgentMemoryContextBuilder.build(AgentMemoryRepository.snapshot(current.id), request.config.contextWindow) }
+                    else runCatching { buildMemoryContext(current.id, request.config.contextWindow) }
                         .getOrElse { AgentMemoryContextBuilder.empty(request.config.contextWindow) }
                 },
                 additionalTools = mcpTools,
@@ -614,6 +616,21 @@ internal class AgentRuntimeRunExecutor(
         }
         return Outcome(session.terminalResult ?: result, entrySurfaceGuard, completedRequest.takeIf { committed },
             response.takeIf { committed && session.terminalResult?.ok == true }, committed)
+    }
+
+    /** 记忆上下文 + Mind 卷索引（总开关关时零注入、零卷读取）。 */
+    private fun buildMemoryContext(assistantId: String, contextWindow: Int?): AgentMemoryContext {
+        val mindEnabled = Prefs.isMindEnabled()
+        return AgentMemoryContextBuilder.build(
+            snapshot = AgentMemoryRepository.snapshot(assistantId),
+            contextWindow = contextWindow,
+            mindEnabled = mindEnabled,
+            mindIndex = if (mindEnabled) {
+                runCatching { MindVaultRepository.promptIndex(assistantId) }.getOrDefault("")
+            } else {
+                ""
+            },
+        )
     }
 
     // All stages below start inside this synchronized method: executor monitor acquisition is
