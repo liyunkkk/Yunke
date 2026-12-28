@@ -1,7 +1,5 @@
 import java.util.Properties
 
-println("::add-matcher::ci/kotlin-matcher.json")
-
 
 
 
@@ -11,20 +9,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-}
-
-tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    addTestListener(object : org.gradle.api.tasks.testing.TestListener {
-        override fun beforeSuite(desc: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun afterSuite(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {}
-        override fun beforeTest(desc: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun afterTest(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
-            if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) {
-                val msg = "FAILED_TEST " + desc.className + " " + desc.name + " :: " + result.exception.toString()
-                println("::error::" + msg.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
-            }
-        }
-    })
 }
 
 
