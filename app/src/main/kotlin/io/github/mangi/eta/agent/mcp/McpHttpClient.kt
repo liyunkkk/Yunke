@@ -19,7 +19,8 @@ import org.json.JSONObject
 
 internal class McpHttpClient(
     private val server: McpServerSetting,
-    private val bearerToken: String?,
+    bearerToken: String?,
+    private val onUnauthorizedRefresh: ((rejectedToken: String) -> String?)? = null,
 ) : AutoCloseable {
     data class Discovery(
         val protocolVersion: String,
@@ -43,6 +44,8 @@ internal class McpHttpClient(
     private val lifecycleLock = Any()
     private var activeCall: Call? = null
     private var closed = false
+    @Volatile
+    private var currentToken: String? = bearerToken
     @Volatile
     private var negotiatedVersion: String? = null
     @Volatile
@@ -339,13 +342,16 @@ internal class McpHttpClient(
         request: Request,
         expectsBody: Boolean,
         expectedId: Long?,
+        allowAuthRetry: Boolean = true,
     ): WireResponse {
+        val sentToken = currentToken
         val call = AgentHttpClient.client.newCall(request)
         synchronized(lifecycleLock) {
             check(!closed) { "MCP 客户端已关闭" }
             check(activeCall == null) { "MCP 客户端正在执行其他请求" }
             activeCall = call
         }
+        var retryWithToken: String? = null
         try {
             call.execute().use { response ->
                 val sessionId = response.header(HEADER_SESSION_ID)
@@ -356,10 +362,24 @@ internal class McpHttpClient(
                     runCatching { response.readWireJson(expectedId) }.getOrNull()
                 }
                 if (!response.isSuccessful) {
+                    if (response.code == 401 && allowAuthRetry && onUnauthorizedRefresh != null) {
+                        val refreshed = onUnauthorizedRefresh.invoke(sentToken.orEmpty())
+                            ?.trim()
+                            ?.takeIf(String::isNotEmpty)
+                        if (refreshed != null) {
+                            currentToken = refreshed
+                            retryWithToken = refreshed
+                            return@use
+                        }
+                    }
+                    val wwwAuth = response.headers("WWW-Authenticate")
+                        .takeIf(List<String>::isNotEmpty)
+                        ?.joinToString("\n")
                     throw McpHttpStatusException(
                         code = response.code,
                         safeMessage = response.safeErrorSummary(),
                         jsonRpcCode = json?.optJSONObject("error")?.optInt("code"),
+                        wwwAuthenticate = wwwAuth,
                     )
                 }
                 if (json == null) throw IOException("MCP 响应正文为空")
@@ -379,6 +399,11 @@ internal class McpHttpClient(
                 if (activeCall === call) activeCall = null
             }
         }
+        val refreshedToken = requireNotNull(retryWithToken)
+        val retriedRequest = request.newBuilder()
+            .header("Authorization", "Bearer $refreshedToken")
+            .build()
+        return execute(retriedRequest, expectsBody = expectsBody, expectedId = expectedId, allowAuthRetry = false)
     }
 
     private fun releaseLegacySession(sessionId: String, protocolVersion: String) {
@@ -401,7 +426,7 @@ internal class McpHttpClient(
     }
 
     private fun Request.Builder.applyAuthorization(): Request.Builder = apply {
-        bearerToken?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
+        currentToken?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
             header("Authorization", "Bearer $token")
         }
     }
@@ -509,6 +534,7 @@ internal class McpHttpStatusException(
     val code: Int,
     safeMessage: String,
     val jsonRpcCode: Int? = null,
+    val wwwAuthenticate: String? = null,
 ) : IOException("MCP 请求失败：HTTP $code ${safeMessage.take(200)}")
 
 internal class McpJsonRpcException(

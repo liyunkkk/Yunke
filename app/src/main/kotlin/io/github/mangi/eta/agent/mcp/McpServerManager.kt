@@ -7,7 +7,8 @@ internal object McpServerManager {
     fun discover(
         server: McpServerSetting,
         bearerToken: String?,
-    ): McpServerSetting = McpHttpClient(server, bearerToken).use { client ->
+        onUnauthorizedRefresh: ((rejectedToken: String) -> String?)? = null,
+    ): McpServerSetting = McpHttpClient(server, bearerToken, onUnauthorizedRefresh).use { client ->
         val discovery = client.discoverTools()
         val availableNames = discovery.tools.mapTo(mutableSetOf()) { it.name }
         val refreshedAt = System.currentTimeMillis()
@@ -26,7 +27,12 @@ internal object McpServerManager {
         val server = requireNotNull(McpServerRepository.serverById(serverId)) {
             "MCP 服务器不存在"
         }
-        val refreshed = discover(server, McpServerRepository.bearerToken(serverId))
+        val accessToken = McpOAuthManager.resolveAccessToken(server)
+        val refreshed = discover(
+            server = server,
+            bearerToken = accessToken,
+            onUnauthorizedRefresh = { rejected -> McpOAuthManager.refreshOnUnauthorized(server, rejected) },
+        )
         return McpServerRepository.updateDiscoveredTools(refreshed)
     }
 }
