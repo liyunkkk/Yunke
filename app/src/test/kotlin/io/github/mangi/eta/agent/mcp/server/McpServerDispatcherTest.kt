@@ -152,7 +152,7 @@ class McpServerDispatcherTest {
         val discover = post(modern("server/discover"), headers = modernHeaders("server/discover"))
         val result = discover.json.getJSONObject("result")
         assertEquals("complete", result.getString("resultType"))
-        assertEquals("Yunke", result.getJSONObject("_meta").getJSONObject("io.modelcontextprotocol/serverInfo"))
+        assertEquals("Yunke", result.getJSONObject("_meta").getJSONObject("io.modelcontextprotocol/serverInfo").getString("name"))
     }
 
     @Test
