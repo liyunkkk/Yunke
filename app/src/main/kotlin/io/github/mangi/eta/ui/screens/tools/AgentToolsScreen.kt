@@ -78,7 +78,7 @@ fun AgentToolsScreen(
             finally { disabled = Prefs.disabledTools(); saving = false }
         }
     }
-    val groups = projectToolGroups(AgentToolsCatalogUi.complete(state.groups), showAll, capabilities.root.isGranted, capabilities.tools.colorOs)
+    val groups = projectToolGroups(AgentToolsCatalogUi.complete(state.groups), showAll, capabilities.root.isGranted, capabilities.tools.colorOs, capabilities.tools)
     MiuixScaffoldPage(
         title = stringResource(R.string.ui_tool_ability_9f0f80),
         onBack = { onAction(AgentToolsAction.NavigateBack) },

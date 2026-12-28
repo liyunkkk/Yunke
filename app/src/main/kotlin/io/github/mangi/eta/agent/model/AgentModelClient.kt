@@ -156,6 +156,9 @@ internal object AgentModelClient {
             interactiveModeEnabled = interactiveModeEnabled,
             scheduledTaskTools = scheduledTaskToolsAvailable,
             extraSystemContext = extraSystemContext,
+            appFunctionsAvailable = initialCapabilities.appFunctionsAvailable &&
+                !initialCapabilities.appFunctionProviders.isNullOrEmpty() &&
+                (config.deviceDirectTools || config.deviceSensitiveActionTools),
         )
         val systemCount = AgentPromptBuilder.buildSystemMessages(
             config,
@@ -167,6 +170,9 @@ internal object AgentModelClient {
             interactiveModeEnabled = interactiveModeEnabled,
             scheduledTaskTools = scheduledTaskToolsAvailable,
             extraSystemContext = extraSystemContext,
+            appFunctionsAvailable = initialCapabilities.appFunctionsAvailable &&
+                !initialCapabilities.appFunctionProviders.isNullOrEmpty() &&
+                (config.deviceDirectTools || config.deviceSensitiveActionTools),
         ).length()
         var transcriptStartIndex = messages.length()
         fun toolsFor(
@@ -245,6 +251,9 @@ internal object AgentModelClient {
                     interactiveModeEnabled = interactiveModeEnabled,
                     scheduledTaskTools = scheduledTaskToolsAvailable,
                     extraSystemContext = extraSystemContext,
+                    appFunctionsAvailable = capabilities.appFunctionsAvailable &&
+                        !capabilities.appFunctionProviders.isNullOrEmpty() &&
+                        (config.deviceDirectTools || config.deviceSensitiveActionTools),
                 )
                 for (index in 0 until systemMessages.length()) {
                     messages.put(index, systemMessages.getJSONObject(index))

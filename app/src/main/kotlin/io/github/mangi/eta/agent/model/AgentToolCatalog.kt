@@ -25,6 +25,11 @@ internal object AgentToolCatalog {
             AgentQuestionToolCatalog.appendTo(tools)
             AgentTodoToolCatalog.appendTo(tools)
             AgentContextAppToolCatalog.appendTo(tools)
+            AgentContextAppToolCatalog.appendAppFunctions(
+                tools = tools,
+                allowList = deviceDirectTools,
+                allowExecute = deviceSensitiveActionTools,
+            )
             AgentSelfToolCatalog.appendTo(tools)
             AgentSpeechToolCatalog.appendTo(tools)
             AgentGestureToolCatalog.appendTo(tools)

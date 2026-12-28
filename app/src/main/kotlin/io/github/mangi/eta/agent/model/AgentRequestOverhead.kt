@@ -31,6 +31,9 @@ internal object AgentRequestOverhead {
             delegationAvailable = AgentPromptBuilder.delegationToolsAvailable(additionalTools),
             shellTools = capabilities.shellTools,
             interactiveModeEnabled = interactiveModeEnabled,
+            appFunctionsAvailable = capabilities.appFunctionsAvailable &&
+                !capabilities.appFunctionProviders.isNullOrEmpty() &&
+                (config.deviceDirectTools || config.deviceSensitiveActionTools),
         )
         var tokens = 0
         for (index in 0 until systemMessages.length()) {

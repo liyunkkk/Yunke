@@ -7,6 +7,8 @@ import android.os.Build
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
+import io.github.mangi.eta.agent.appfunctions.AppFunctionNativeBridge
+import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.RootAccess
 import java.util.Locale
@@ -25,8 +27,21 @@ internal data class AgentToolCapabilities(
     val virtualDisplay: Boolean = false,
     /** Per-round read-only command detection; null when unknown (tests, detection failure). */
     val shellTools: AgentShellToolAvailability.Snapshot? = null,
+    val appFunctionsSdkSupported: Boolean = true,
+    val appFunctionsNativeReady: Boolean = false,
+    /** `null` 表示测试/未扫描默认态；空列表表示本机实测无支持 AppFunctions 的应用（模型目录隐藏以保零开销）。 */
+    val appFunctionProviders: List<String>? = null,
 ) {
+    val appFunctionsAvailable: Boolean
+        get() = appFunctionsSdkSupported && (rootAvailable || appFunctionsNativeReady)
+
     fun unavailableCode(name: String): String? {
+        if (name == AppFunctionsTool.TOOL_NAME) {
+            if (!appFunctionsSdkSupported) return "DEVICE_UNSUPPORTED"
+            if (!rootAvailable && !appFunctionsNativeReady) return "ROOT_REQUIRED"
+            if (appFunctionProviders != null && appFunctionProviders.isEmpty()) return "NO_APP_FUNCTION_PROVIDERS"
+            return null
+        }
         val requirement = AgentToolRequirements.find(name) ?: return "UNKNOWN_TOOL"
         if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable) return "ROOT_REQUIRED"
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
@@ -52,12 +67,34 @@ internal data class AgentToolCapabilities(
                 val tool = rootProjected.getJSONObject(index)
                 val name = tool.getJSONObject("function").getString("name")
                 if (!virtualDisplay && name in VIRTUAL_DISPLAY_TOOLS) continue
-                if (unavailableCode(name) == null) visible.put(tool)
+                if (unavailableCode(name) == null) {
+                    enrichAppFunctionsDescriptionIfNeeded(tool.getJSONObject("function"), name)
+                    visible.put(tool)
+                }
             }
         }
     }
 
+    private fun enrichAppFunctionsDescriptionIfNeeded(function: org.json.JSONObject, name: String) {
+        val providers = appFunctionProviders
+        if (name != AppFunctionsTool.TOOL_NAME || providers.isNullOrEmpty()) return
+        val preview = buildString {
+            providers.take(MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS).forEachIndexed { index, pkg ->
+                if (index > 0) append("、")
+                append(pkg)
+            }
+            if (providers.size > MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS) {
+                append(" 等 ").append(providers.size).append(" 个应用")
+            }
+        }
+        val base = function.optString("description")
+        if (!base.contains("已检测应用：")) {
+            function.put("description", "$base 已检测应用：$preview。")
+        }
+    }
+
     companion object {
+        private const val MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS = 8
         private val VIRTUAL_DISPLAY_TOOLS = setOf(
             "start_virtual_session",
             "keep_virtual_result",
@@ -80,6 +117,13 @@ internal data class AgentToolCapabilities(
                 (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                     context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED),
             colorOs = isColorOsDevice(),
+            appFunctionsSdkSupported = Build.VERSION.SDK_INT >= 36,
+            appFunctionsNativeReady = AppFunctionNativeBridge.isNativeReady(context),
+            appFunctionProviders = if (Build.VERSION.SDK_INT >= 36) {
+                AppFunctionNativeBridge.listInstalledProviderPackages(context)
+            } else {
+                emptyList()
+            },
         )
 
         /**

@@ -45,6 +45,8 @@ internal object AgentSensitiveToolPolicy {
         "search_qq_chat_images",
         "search_wechat_chat_images",
         "read_image",
+        // 第三方应用函数的参数与返回值属不可信外部数据，可能含敏感内容；原始结果不进入持久会话。
+        "app_functions",
         "set_setting",
         "memory_get",
         "memory_write",

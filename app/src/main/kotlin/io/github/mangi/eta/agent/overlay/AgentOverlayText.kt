@@ -115,6 +115,7 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "search_apps" -> R.string.tool_search_apps
     "launch_app" -> R.string.tool_launch_app
     "open_uri" -> R.string.tool_open_uri
+    "app_functions" -> R.string.tool_app_functions
     "browser_use" -> R.string.tool_browser_use
     "terminal" -> R.string.tool_terminal
     "run_command" -> R.string.tool_run_command
