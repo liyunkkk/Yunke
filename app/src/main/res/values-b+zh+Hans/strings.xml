@@ -1664,4 +1664,9 @@
   <string name="slash_command_export_unavailable">暂无可导出的对话内容</string>
   <string name="slash_panel_no_match">没有匹配的命令或 Skill</string>
   <string name="slash_skill_no_description">无描述</string>
+  <string name="at_panel_section_conversations">会话</string>
+  <string name="at_panel_section_files">工作区文件</string>
+  <string name="at_panel_section_mcp">MCP 服务器</string>
+  <string name="at_panel_mcp_hint">本轮优先使用该 MCP 服务器</string>
+  <string name="at_panel_no_match">没有匹配的会话、文件或 MCP 服务器</string>
 </resources>

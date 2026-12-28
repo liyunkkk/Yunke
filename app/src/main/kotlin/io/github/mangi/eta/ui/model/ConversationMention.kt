@@ -21,10 +21,11 @@ internal object ConversationMention {
     fun queryAtCursor(text: String, cursor: Int): ConversationMentionQuery? {
         val index = cursor.coerceIn(0, text.length)
         val before = text.substring(0, index)
-        val at = before.lastIndexOf('@')
+        // 半角 @ 与全角 ＠ 均触发；前一字符是邮箱/路径构成字符时不触发。
+        val at = maxOf(before.lastIndexOf('@'), before.lastIndexOf('＠'))
         if (at < 0) return null
         if (at > 0 && (before[at - 1] in 'a'..'z' || before[at - 1] in 'A'..'Z' ||
-            before[at - 1].isDigit() || before[at - 1] in "._%+-/@")) return null
+            before[at - 1].isDigit() || before[at - 1] in "._%+-/@＠")) return null
         val query = before.substring(at + 1)
         if (query.any { it == '\n' }) return null
         return ConversationMentionQuery(start = at, query = query)

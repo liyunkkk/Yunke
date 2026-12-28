@@ -1660,4 +1660,9 @@
   <string name="slash_command_export_unavailable">暫無可匯出的對話內容</string>
   <string name="slash_panel_no_match">沒有符合的命令或 Skill</string>
   <string name="slash_skill_no_description">無描述</string>
+  <string name="at_panel_section_conversations">會話</string>
+  <string name="at_panel_section_files">工作區檔案</string>
+  <string name="at_panel_section_mcp">MCP 伺服器</string>
+  <string name="at_panel_mcp_hint">本輪優先使用該 MCP 伺服器</string>
+  <string name="at_panel_no_match">沒有符合的會話、檔案或 MCP 伺服器</string>
 </resources>

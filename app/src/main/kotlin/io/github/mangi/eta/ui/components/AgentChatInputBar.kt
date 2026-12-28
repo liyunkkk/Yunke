@@ -379,6 +379,29 @@ internal fun AgentChatInputBar(
                     focusRequester.requestFocus()
                 }
             },
+            onSelectFile = { path ->
+                val query = mentionQuery
+                if (query != null) {
+                    val end = textFieldState.selection.end
+                    textFieldState.edit {
+                        replace(query.start, end, "")
+                        selection = TextRange(query.start)
+                    }
+                    onAttachFilePath(path)
+                    focusRequester.requestFocus()
+                }
+            },
+            onSelectMcp = { token ->
+                val query = mentionQuery
+                if (query != null) {
+                    val end = textFieldState.selection.end
+                    textFieldState.edit {
+                        replace(query.start, end, token)
+                        selection = TextRange(query.start + token.length)
+                    }
+                    focusRequester.requestFocus()
+                }
+            },
         )
         AnimatedVisibility(
             visible = pendingFileReferences.isNotEmpty(),

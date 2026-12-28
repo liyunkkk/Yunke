@@ -70,6 +70,43 @@ internal class WorkspaceFileStore(context: Context) {
         }.sortedWith(compareByDescending<WorkspaceEntry> { it.directory }.thenBy { it.name.lowercase() })
     }
 
+    /**
+     * @ 补全候选：有界广度遍历工作区（深度与扫描量封顶），只返回工作区内
+     * 文件/目录的相对路径与绝对路径；敏感路径过滤在 AtMention 层做。
+     */
+    suspend fun mentionCandidates(): List<io.github.mangi.eta.ui.model.AtFileCandidate> =
+        withContext(Dispatchers.IO) {
+            if (!root.mkdirs() && !root.isDirectory) return@withContext emptyList()
+            val result = mutableListOf<io.github.mangi.eta.ui.model.AtFileCandidate>()
+            val queue = ArrayDeque<Pair<File, Int>>()
+            queue.add(root to 0)
+            var scanned = 0
+            while (queue.isNotEmpty() && scanned < MAX_MENTION_SCAN) {
+                val (directory, depth) = queue.removeFirst()
+                val children = directory.listFiles() ?: continue
+                for (child in children) {
+                    if (scanned >= MAX_MENTION_SCAN) break
+                    scanned++
+                    val canonical = runCatching { child.canonicalFile }.getOrNull() ?: continue
+                    if (!canonical.toPath().startsWith(root.toPath())) continue
+                    if (!canonical.isFile && !canonical.isDirectory) continue
+                    val relative = canonical.relativeTo(root).path
+                    if (io.github.mangi.eta.ui.model.AtMention.isSensitivePath(relative)) continue
+                    result += io.github.mangi.eta.ui.model.AtFileCandidate(
+                        relativePath = relative,
+                        name = canonical.name,
+                        directory = canonical.isDirectory,
+                        size = if (canonical.isFile) canonical.length() else 0L,
+                        absolutePath = canonical.absolutePath,
+                    )
+                    if (canonical.isDirectory && depth < MAX_MENTION_DEPTH) {
+                        queue.add(canonical to depth + 1)
+                    }
+                }
+            }
+            result
+        }
+
     suspend fun importFile(uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val imported = AgentFileReferenceGateway.importDocumentUri(appContext, uri)
         if (imported !is AgentFileReferenceGateway.Resolution.Success) return@withContext false
@@ -162,5 +199,10 @@ internal class WorkspaceFileStore(context: Context) {
         val file = File(root, path).canonicalFile
         require(file.toPath().startsWith(root.toPath())) { "WORKSPACE_PATH_OUTSIDE_ROOT" }
         return file
+    }
+
+    private companion object {
+        const val MAX_MENTION_DEPTH = 4
+        const val MAX_MENTION_SCAN = 2000
     }
 }

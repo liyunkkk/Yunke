@@ -1699,4 +1699,9 @@
   <string name="slash_command_export_unavailable">No conversation content to export yet</string>
   <string name="slash_panel_no_match">No matching commands or skills</string>
   <string name="slash_skill_no_description">No description</string>
+  <string name="at_panel_section_conversations">Conversations</string>
+  <string name="at_panel_section_files">Workspace files</string>
+  <string name="at_panel_section_mcp">MCP servers</string>
+  <string name="at_panel_mcp_hint">Prefer this MCP server for this turn</string>
+  <string name="at_panel_no_match">No matching conversations, files, or MCP servers</string>
 </resources>
