@@ -75,6 +75,7 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_35_36,
                 EtaDatabase.MIGRATION_36_37,
                 EtaDatabase.MIGRATION_37_38,
+                EtaDatabase.MIGRATION_38_39,
             )
             .build()
         } catch (error: Throwable) {
@@ -102,7 +103,7 @@ class EtaDatabaseMigrationTest {
                 database.conversationDao().contextCheckpoint("conv-1")
             }
             assertEquals("", retainedCheckpoint?.cloudUsageJson)
-            assertEquals(38, database.openHelper.readableDatabase.version)
+            assertEquals(39, database.openHelper.readableDatabase.version)
             val todoTableCount = database.openHelper.readableDatabase
                 .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversation_todos'")
                 .use { cursor -> cursor.count }
@@ -166,6 +167,8 @@ class EtaDatabaseMigrationTest {
             assertEquals(emptyList<SubAgentRunRow>(), subAgentSamples)
             assertEquals(null, mcpServers.single().toolsExpireAt)
             assertEquals(null, provider.models.first().contextWindowOverride)
+            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokens })
+            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokensOverride })
             assertEquals(null, provider.models.first().reasoningOverride)
             assertEquals(null, provider.models.first().reasoningCapabilitiesOverride)
             assertEquals(
@@ -409,10 +412,11 @@ class EtaDatabaseMigrationTest {
                     EtaDatabase.MIGRATION_30_31, EtaDatabase.MIGRATION_31_32,
                     EtaDatabase.MIGRATION_32_33, EtaDatabase.MIGRATION_33_34,
                     EtaDatabase.MIGRATION_34_35, EtaDatabase.MIGRATION_35_36,
-                    EtaDatabase.MIGRATION_36_37, EtaDatabase.MIGRATION_37_38)
+                    EtaDatabase.MIGRATION_36_37, EtaDatabase.MIGRATION_37_38,
+                    EtaDatabase.MIGRATION_38_39)
                 .build()
             try {
-                assertEquals(38, database.openHelper.writableDatabase.version)
+                assertEquals(39, database.openHelper.writableDatabase.version)
                 runBlocking(Dispatchers.IO) {
                     val result = database.runtimeRunDao().runtimeResults().single()
                     val archive = database.runtimeRunDao().archivedRunHeaders().single()

@@ -277,7 +277,7 @@ private fun ProviderConfigTab(
     val view = LocalView.current
     var headersExpanded by rememberSaveable { mutableStateOf(false) }
     var bodiesExpanded by rememberSaveable { mutableStateOf(false) }
-    val bodiesResult = remember(draft.bodies) { parseProviderBodies(draft.bodies) }
+    val bodiesResult = remember(draft.customBodyJson) { draft.customBodyEntries() }
     var gatewayExpanded by rememberSaveable { mutableStateOf(false) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -481,11 +481,11 @@ private fun ProviderConfigTab(
             onHeadersChange = { onDraftChange(draft.copy(headers = it)) },
         )
 
-        providerBodiesEditor(
-            bodies = draft.bodies,
+        providerCustomBodyEditor(
+            customBodyJson = draft.customBodyJson,
             expanded = bodiesExpanded,
             onExpandedChange = { bodiesExpanded = it },
-            onBodiesChange = { onDraftChange(draft.copy(bodies = it)) },
+            onCustomBodyJsonChange = { onDraftChange(draft.copy(customBodyJson = it)) },
         )
 
         item(key = "avatar") {

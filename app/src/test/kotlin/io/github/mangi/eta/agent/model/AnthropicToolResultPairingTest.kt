@@ -186,59 +186,23 @@ class AnthropicToolResultPairingTest {
     }
 
     @Test
-    fun customBodyCannotOverrideMessagesWithInvalidSequence() {
+    fun customBodyCannotOverrideMessages() {
         val messages = JSONArray()
             .put(assistantWithCalls("keep" to "terminal"))
             .put(toolResult("keep", "r"))
-        // 自定义请求体直接给出 Anthropic 形状的 messages：assistant 有 tool_use，后续 user 没有 tool_result。
         val overridden = JSONArray()
-            .put(
-                JSONObject().put("role", "assistant").put(
-                    "content",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("type", "tool_use")
-                            .put("id", "keep")
-                            .put("name", "terminal")
-                            .put("input", JSONObject())
-                    )
-                )
-            )
-            .put(
-                JSONObject().put("role", "user").put(
-                    "content",
-                    JSONArray().put(JSONObject().put("type", "text").put("text", "no results here"))
-                )
-            )
+            .put(JSONObject().put("role", "user").put("content", "custom only"))
 
-        val failure = expectPairingFailure(
+        val outbound = outboundMessages(
             messages = messages,
             customBody = listOf(
                 CustomBody(key = "messages", value = Json.parseToJsonElement(overridden.toString()))
             ),
         )
 
-        assertTrue(failure.diagnostic.contains("origin=final_request"))
-    }
-
-    @Test
-    fun customBodyKeepsIntentionalNonToolMessagesUntouched() {
-        val overridden = JSONArray().put(
-            JSONObject().put("role", "user").put(
-                "content",
-                JSONArray().put(JSONObject().put("type", "text").put("text", "custom only"))
-            )
-        )
-
-        val outbound = outboundMessages(
-            messages = JSONArray().put(userText("ignored")),
-            customBody = listOf(
-                CustomBody(key = "messages", value = Json.parseToJsonElement(overridden.toString()))
-            ),
-        )
-
-        assertEquals(1, outbound.length())
-        assertEquals("custom only", firstText(outbound.getJSONObject(0)))
+        assertEquals(2, outbound.length())
+        assertEquals("assistant", outbound.getJSONObject(0).getString("role"))
+        assertEquals("user", outbound.getJSONObject(1).getString("role"))
     }
 
     private fun userText(text: String): JSONObject =

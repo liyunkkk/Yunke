@@ -39,6 +39,12 @@ internal object ModelRepository {
         require(draft.contextWindowOverride == null || draft.contextWindowOverride > 0) {
             "上下文长度必须是正整数"
         }
+        require(draft.maxOutputTokens == null || draft.maxOutputTokens > 0) {
+            "最大输出长度必须是正整数"
+        }
+        require(draft.maxOutputTokensOverride == null || draft.maxOutputTokensOverride > 0) {
+            "最大输出长度必须是正整数"
+        }
         require(
             models.none { existing ->
                 existing.id != draft.id && existing.modelId.trim().equals(modelId, ignoreCase = true)
@@ -126,6 +132,8 @@ internal object ModelRepository {
                                     customHeaders = stored.customHeaders,
                                     customBody = stored.customBody,
                                     contextWindowOverride = stored.contextWindowOverride,
+                                    maxOutputTokens = remote.maxOutputTokens ?: stored.maxOutputTokens,
+                                    maxOutputTokensOverride = stored.maxOutputTokensOverride,
                                     reasoningOverride = stored.reasoningOverride,
                                     visionOverride = stored.visionOverride,
                                     reasoningCapabilitiesOverride = stored.reasoningCapabilitiesOverride,

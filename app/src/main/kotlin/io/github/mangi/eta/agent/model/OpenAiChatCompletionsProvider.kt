@@ -96,10 +96,28 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                     request.put("stream_options", JSONObject().put("include_usage", true))
                 }
                 mergeExtraBody(request, config.extraBodyJson)
-                RequestBodyMerge.mergeCustomBody(request, config.customBody)
+                RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
                 GptServiceTier.apply(request, config)
                 request.remove("eta_media_reasoning")
                 request.remove(ImageRequestParameters.CONFIG_KEY) // Local image settings never enter text protocols.
+                if (!request.has("max_tokens") && !request.has("max_completion_tokens")) {
+                    val estimatedChars = request.optJSONArray("messages")?.toString().orEmpty().length +
+                        tools.toString().length
+                    MaxOutputTokens.resolve(
+                        requestedMaxTokens = config.maxOutputTokens,
+                        contextWindow = config.contextWindow,
+                        estimatedInputChars = estimatedChars,
+                    )?.let { limit ->
+                        request.put(
+                            if (sourceType == ProviderSourceTypes.OPENAI) {
+                                "max_completion_tokens"
+                            } else {
+                                "max_tokens"
+                            },
+                            limit,
+                        )
+                    }
+                }
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 config.summaryOutputLimit?.let {
                     request.put("max_tokens", it)

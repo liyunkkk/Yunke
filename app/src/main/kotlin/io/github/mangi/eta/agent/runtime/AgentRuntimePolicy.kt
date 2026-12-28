@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.runtime
 
 import android.content.SharedPreferences
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.CustomBodyFilter
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.model.ReasoningEffort
 import kotlinx.serialization.json.JsonArray
@@ -160,16 +161,5 @@ internal object AgentRuntimePolicy {
             else -> this
         }
 
-    private fun String.isThinkingKey(): Boolean =
-        lowercase().replace('-', '_') in THINKING_OVERRIDE_KEYS
-
-    private val THINKING_OVERRIDE_KEYS = setOf(
-        "thinking",
-        "thinking_budget",
-        "reasoning",
-        "reasoning_effort",
-        "reasoning_budget",
-        "reasoning_max_tokens",
-        "enable_thinking",
-    )
+    private fun String.isThinkingKey(): Boolean = CustomBodyFilter.isThinkingKey(this)
 }

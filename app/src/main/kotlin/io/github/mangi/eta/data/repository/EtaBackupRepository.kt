@@ -725,6 +725,10 @@ internal object EtaBackupRepository {
         val modelIds = document.providers.flatMap { it.models }.map { it.id }
         require(modelIds.size == modelIds.toSet().size && modelIds.none(String::isBlank)) { "模型 ID 无效或重复" }
         require(document.providers.all { provider -> provider.models.all { it.providerId == provider.provider.id } }) { "模型提供商引用无效" }
+        require(document.providers.flatMap { it.models }.all { model ->
+            (model.maxOutputTokens == null || model.maxOutputTokens > 0) &&
+                (model.maxOutputTokensOverride == null || model.maxOutputTokensOverride > 0)
+        }) { "模型最大输出长度无效" }
         require(document.messages.map { it.id }.distinct().size == document.messages.size) { "消息 ID 重复" }
         val providerIds = document.providers.map { it.provider.id }
         if (providerIds.size != providerIds.toSet().size || providerIds.any(String::isBlank)) {

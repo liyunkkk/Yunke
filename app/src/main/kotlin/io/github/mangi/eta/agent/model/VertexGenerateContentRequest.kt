@@ -32,7 +32,7 @@ internal object VertexGenerateContentRequest {
         }
         RequestBodyMerge.mergeCustomBody(
             body,
-            config.customBody.filterNot {
+            CustomBodyFilter.sanitize(config.customBody).filterNot {
                 it.key in protectedFields || (purpose == ProviderRequestPurpose.COMPACTION && it.key in COMPACTION_EXTRA_BLOCKED_FIELDS)
             },
         )
@@ -79,6 +79,16 @@ internal object VertexGenerateContentRequest {
         val generation = body.optJSONObject("generationConfig")
             ?: body.optJSONObject("generation_config")?.also { body.remove("generation_config") }
             ?: JSONObject()
+        if (!generation.has("maxOutputTokens") && !generation.has("max_output_tokens")) {
+            val estimatedChars = system.length +
+                body.optJSONArray("contents")?.toString().orEmpty().length +
+                declarations.toString().length
+            MaxOutputTokens.resolve(
+                requestedMaxTokens = config.maxOutputTokens,
+                contextWindow = config.contextWindow,
+                estimatedInputChars = estimatedChars,
+            )?.let { generation.put("maxOutputTokens", it) }
+        }
         config.summaryOutputLimit?.takeIf { it > 0 }?.let { generation.put("maxOutputTokens", it) }
         // 思考配置由运行参数统一控制，避免自定义 JSON 绕过模型能力与档位约束。
         generation.remove("thinkingConfig")

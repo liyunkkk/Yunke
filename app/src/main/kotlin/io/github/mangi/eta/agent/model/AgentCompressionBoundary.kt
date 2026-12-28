@@ -382,7 +382,9 @@ internal object AgentCompressionBoundary {
         RequestBodyMerge.mergeCustomBody(body, config.customBody)
         return listOf("max_tokens", "max_completion_tokens", "max_output_tokens")
             .mapNotNull { key -> body.optLong(key, -1).takeIf { it > 0 } }
-            .maxOrNull()?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 4096
+            .maxOrNull()?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+            ?: config.maxOutputTokens?.takeIf { it > 0 }
+            ?: 4096
     }
 
     /**

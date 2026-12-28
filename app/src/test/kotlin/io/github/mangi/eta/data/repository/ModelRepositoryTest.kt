@@ -191,6 +191,8 @@ class ModelRepositoryTest {
             isEnabled = false,
             customHeaders = listOf(CustomHeader("x-model", "local-value")),
             contextWindowOverride = 256_000,
+            maxOutputTokens = 8_192,
+            maxOutputTokensOverride = 16_384,
             reasoningOverride = true,
             visionOverride = false,
             reasoningCapabilitiesOverride = ModelReasoningCapabilities(
@@ -207,6 +209,8 @@ class ModelRepositoryTest {
             contextWindow = 1_000_000,
             customHeaders = listOf(CustomHeader("x-model", "remote-value")),
             contextWindowOverride = 128_000,
+            maxOutputTokens = 32_768,
+            maxOutputTokensOverride = 4_096,
             reasoningOverride = false,
             visionOverride = true,
             preferredReasoningEffort = ReasoningEffort.HIGH,
@@ -228,6 +232,9 @@ class ModelRepositoryTest {
         assertEquals(stored.customHeaders, restored.customHeaders)
         assertEquals(stored.customBody, restored.customBody)
         assertEquals(stored.contextWindowOverride, restored.contextWindowOverride)
+        assertEquals(32_768, restored.maxOutputTokens)
+        assertEquals(stored.maxOutputTokensOverride, restored.maxOutputTokensOverride)
+        assertEquals(16_384, restored.effectiveMaxOutputTokens)
         assertEquals(stored.reasoningOverride, restored.reasoningOverride)
         assertEquals(stored.visionOverride, restored.visionOverride)
         assertEquals(stored.reasoningCapabilitiesOverride, restored.reasoningCapabilitiesOverride)

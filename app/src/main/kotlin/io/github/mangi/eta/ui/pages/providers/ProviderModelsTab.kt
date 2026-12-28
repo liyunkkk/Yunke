@@ -84,6 +84,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
+import io.github.mangi.eta.agent.model.CustomBodyFilter
 import io.github.mangi.eta.data.repository.ModelRepository
 import io.github.mangi.eta.agent.model.oauth.GoogleAntigravityOAuth
 import io.github.mangi.eta.agent.model.oauth.OpenAiCodexOAuth
@@ -950,6 +951,13 @@ private fun ModelEditDialog(
     var contextWindowOverrideText by remember(model.id, isNew) {
         mutableStateOf(model.contextWindowOverride?.toString().orEmpty())
     }
+    var maxOutputTokensText by remember(model.id, isNew) {
+        mutableStateOf(model.effectiveMaxOutputTokens?.toString().orEmpty())
+    }
+    var customBodyJson by remember(model.id, isNew) {
+        mutableStateOf(CustomBodyFilter.formatJsonObject(model.customBody))
+    }
+    var customBodyExpanded by remember(model.id, isNew) { mutableStateOf(false) }
     val automaticReasoning = remember(model.id, model.modelId, model.reasoning, model.reasoningCapabilities) {
         if (provider is GeminiProviderSetting) GeminiModelCapabilities.reasoningCapabilities(model.modelId)
         else ReasoningCapabilityResolver.automaticCapabilities(model)
@@ -990,6 +998,17 @@ private fun ModelEditDialog(
         contextWindowOverrideText,
         context.getString(R.string.page_the_context_length_must_be_a_positive_integer_06ca7a),
     )
+    val maxOutputValue = maxOutputTokensText.trim().takeIf(String::isNotEmpty)?.toIntOrNull()
+    val maxOutputError = if (
+        maxOutputTokensText.isNotBlank() && (maxOutputValue == null || maxOutputValue <= 0)
+    ) {
+        context.getString(R.string.provider_i18n_max_output_tokens_invalid)
+    } else {
+        null
+    }
+    val customBodyParsed = remember(customBodyJson) { CustomBodyFilter.parseJsonObject(customBodyJson) }
+    val customBodyError = (customBodyParsed as? CustomBodyFilter.ParseResult.Invalid)
+        ?.let { customBodyErrorMessage(context, it.error) }
 
     fun resetAutomaticReasoning() {
         reasoningOverrideActive = false
@@ -1002,6 +1021,8 @@ private fun ModelEditDialog(
         contextWindowOverride = contextWindowOverrideText.trim()
             .takeIf(String::isNotEmpty)
             ?.toInt(),
+        maxOutputTokensOverride = maxOutputValue?.takeUnless { it == model.maxOutputTokens },
+        customBody = (customBodyParsed as CustomBodyFilter.ParseResult.Valid).entries,
         visionOverride = if (visionOverrideActive) visionEnabled else null,
         attachment = model.attachment.takeIf { modelId.trim() == model.modelId },
         inputModalities = if (modelId.trim() == model.modelId) model.inputModalities else listOf(Model.TEXT_MODALITY),
@@ -1034,7 +1055,8 @@ private fun ModelEditDialog(
         confirmEnabled = !isSaving &&
                 displayName.isNotBlank() &&
                 modelId.isNotBlank() &&
-                contextError == null && vertexModelError == null,
+                contextError == null && maxOutputError == null &&
+                customBodyError == null && vertexModelError == null,
         cancelEnabled = !isSaving,
         onCancel = onDismiss,
         onConfirm = { onSubmit(updated()) },
@@ -1075,7 +1097,7 @@ private fun ModelEditDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
+                        imeAction = ImeAction.Next,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1092,6 +1114,48 @@ private fun ModelEditDialog(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                 )
+                TextField(
+                    value = maxOutputTokensText,
+                    onValueChange = { maxOutputTokensText = it },
+                    label = stringResource(R.string.provider_i18n_max_output_tokens_label),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val maxOutputHint = maxOutputError ?: model.maxOutputTokens
+                    ?.takeIf { maxOutputTokensText.isBlank() }
+                    ?.let { catalog ->
+                        context.getString(
+                            R.string.provider_i18n_max_output_tokens_fallback,
+                            formatCompactTokenCount(catalog),
+                        )
+                    }
+                maxOutputHint?.let { hint ->
+                    Text(
+                        text = hint,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (maxOutputError != null) {
+                            StatusError
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                ProviderCustomBodySection(
+                    customBodyJson = customBodyJson,
+                    onCustomBodyJsonChange = { customBodyJson = it },
+                    expanded = customBodyExpanded,
+                    onExpandedChange = { customBodyExpanded = it },
+                    summary = stringResource(R.string.provider_i18n_custom_body_model_summary),
+                    thinkingEnabled = reasoningEnabled,
+                    enabled = !isSaving,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     SwitchPreference(
                         checked = reasoningEnabled,

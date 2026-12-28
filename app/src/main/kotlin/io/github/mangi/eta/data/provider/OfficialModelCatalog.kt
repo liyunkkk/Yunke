@@ -348,6 +348,7 @@ internal object OfficialModelCatalog {
                 // 来自不同上游，官方目录的友好名会掩盖区分度，故不再改写。
                 ownedBy = model.ownedBy ?: official.ownedBy,
                 contextWindow = model.contextWindow ?: official.contextWindow,
+                maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
                 inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
                 outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
                 attachment = model.attachment ?: official.attachment,

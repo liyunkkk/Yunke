@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
     ],
-    version = 38,
+    version = 39,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -86,6 +86,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_35_36,
                         MIGRATION_36_37,
                         MIGRATION_37_38,
+                        MIGRATION_38_39,
                     )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
@@ -343,6 +344,19 @@ internal abstract class EtaDatabase : RoomDatabase() {
             if (!tableHasColumn(database, "scheduled_tasks", "show_running_notification")) {
                 database.execSQL(
                     "ALTER TABLE scheduled_tasks ADD COLUMN show_running_notification INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
+        internal val MIGRATION_38_39 = Migration(38, 39) { database ->
+            if (!tableHasColumn(database, "provider_models", "max_output_tokens")) {
+                database.execSQL(
+                    "ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER",
+                )
+            }
+            if (!tableHasColumn(database, "provider_models", "max_output_tokens_override")) {
+                database.execSQL(
+                    "ALTER TABLE provider_models ADD COLUMN max_output_tokens_override INTEGER",
                 )
             }
         }

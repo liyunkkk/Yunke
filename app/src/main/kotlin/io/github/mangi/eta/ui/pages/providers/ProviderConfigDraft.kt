@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.pages.providers
 
 import androidx.compose.runtime.saveable.mapSaver
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.CustomBodyFilter
 import io.github.mangi.eta.agent.model.CustomHeaderFilter
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.agent.model.ProviderUrls
@@ -35,7 +36,7 @@ internal data class ProviderConfigDraft(
     val vertexProject: String = "",
     val vertexLocation: String = GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
     val headers: List<ProviderHeaderDraft> = emptyList(),
-    val bodies: List<ProviderBodyDraft> = emptyList(),
+    val customBodyJson: String = "",
     val balanceOption: BalanceOption = BalanceOption(),
     val sessionModelPattern: String = SessionGatewayRule.DEFAULT_MODEL,
     val sessionPathPattern: String = SessionGatewayRule.DEFAULT_PATH,
@@ -46,7 +47,7 @@ internal data class ProviderConfigDraft(
     companion object {
         fun from(provider: ProviderSetting): ProviderConfigDraft = ProviderConfigDraft(
             headers = provider.customHeaders.map { ProviderHeaderDraft(header = it) },
-            bodies = provider.customBody.map { ProviderBodyDraft(key = it.key, valueJson = it.value.toString()) },
+            customBodyJson = CustomBodyFilter.formatJsonObject(provider.customBody),
             name = provider.name,
             baseUrl = provider.baseUrl,
             apiKey = provider.apiKey,
@@ -78,7 +79,7 @@ internal val ProviderConfigDraftSaver = mapSaver(
     save = { draft ->
         mapOf(
             "headers" to ArrayList(draft.headers.flatMap { listOf(it.id, it.header.name, it.header.value) }),
-            "bodies" to ArrayList(draft.bodies.flatMap { listOf(it.id, it.key, it.valueJson) }),
+            "customBodyJson" to draft.customBodyJson,
             "name" to draft.name,
             "baseUrl" to draft.baseUrl,
             "apiKey" to draft.apiKey,
@@ -108,11 +109,8 @@ internal val ProviderConfigDraftSaver = mapSaver(
             headers = (state["headers"] as? List<*>)?.chunked(3)?.map {
                 ProviderHeaderDraft(it[0] as String, CustomHeader(it[1] as String, it[2] as String))
             }.orEmpty(),
-            bodies = (state["bodies"] as? List<*>)?.chunked(3)?.mapNotNull { fields ->
-                if (fields.size == 3 && fields.all { it is String }) {
-                    ProviderBodyDraft(fields[0] as String, fields[1] as String, fields[2] as String)
-                } else null
-            }.orEmpty(),
+            customBodyJson = state["customBodyJson"] as? String
+                ?: legacyBodiesJson(state["bodies"]),
             name = state.getValue("name") as String,
             baseUrl = state.getValue("baseUrl") as String,
             apiKey = state.getValue("apiKey") as String,
@@ -140,6 +138,28 @@ internal val ProviderConfigDraftSaver = mapSaver(
         )
     },
 )
+
+internal fun ProviderConfigDraft.customBodyEntries(): Result<List<CustomBody>> =
+    when (val parsed = CustomBodyFilter.parseJsonObject(customBodyJson)) {
+        is CustomBodyFilter.ParseResult.Valid -> Result.success(parsed.entries)
+        is CustomBodyFilter.ParseResult.Invalid -> Result.failure(
+            IllegalArgumentException("Invalid custom request body: ${parsed.error}"),
+        )
+    }
+
+// 旧版本逐行草稿若在进程恢复时出现，只迁移能无损组成 JSON 对象的完整行。
+private fun legacyBodiesJson(raw: Any?): String {
+    val rows = (raw as? List<*>)?.chunked(3).orEmpty()
+    val entries = rows.mapNotNull { fields ->
+        if (fields.size != 3 || fields.any { it !is String }) return@mapNotNull null
+        val key = (fields[1] as String).trim()
+        val value = runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(fields[2] as String)
+        }.getOrNull() ?: return@mapNotNull null
+        key.takeIf(String::isNotEmpty)?.let { CustomBody(it, value) }
+    }
+    return CustomBodyFilter.formatJsonObject(entries)
+}
 
 internal fun buildUpdatedProvider(
     source: ProviderSetting,
@@ -239,7 +259,7 @@ internal fun validateProviderDraft(context: android.content.Context, draft: Prov
             .exceptionOrNull()?.let { return it.message ?: "Vertex AI 接口配置无效" }
     }
     CustomHeaderFilter.validationError(draft.headers.map { it.header })?.let { return it }
-    return parseProviderBodies(draft.bodies).exceptionOrNull()?.message
+    return customBodyValidationMessage(context, draft.customBodyJson)
 }
 
 internal fun ProviderConfigDraft.withGeminiEndpointMode(mode: String): ProviderConfigDraft {
