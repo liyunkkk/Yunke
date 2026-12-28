@@ -1,7 +1,5 @@
 import java.util.Properties
 
-println("::add-matcher::ci/kotlin-matcher.json")
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)

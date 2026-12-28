@@ -62,8 +62,8 @@ internal class BoundedRootCommandExecutor(
             if (!completed) {
                 terminate(process)
             }
-            val stdout = runCatching { stdoutFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
-                .getOrDefault(BoundedOutput.EMPTY)
+            val stdoutRead = runCatching { stdoutFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
+            val stdout = stdoutRead ?: BoundedOutput.EMPTY
             val stderrRead = runCatching { stderrFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
             val stderr = stderrRead ?: BoundedOutput.EMPTY
             val rootOutput = envelope.inspect(stderr.text)
