@@ -86,7 +86,10 @@ class AgentWireRequestEstimateTest {
         val estimate = shape(chat, final)
         assertEquals(5L, estimate.text.chars)
         assertEquals(0L, estimate.instructions.chars)
-        assertEquals(AgentContextBudget.countTokens(final.getJSONArray("tools").toString()), estimate.tools.tokens)
+        // 自定义 tools 被保留字段过滤，最终只剩 extraBody 的空数组，估算不计空定义。
+        assertEquals(0, final.getJSONArray("tools").length())
+        assertEquals(0, estimate.toolCount)
+        assertEquals(0, estimate.tools.tokens)
 
         // Anthropic 不合并 extraBody，保留字段覆盖同样被过滤，估算按生成的 system/messages 计价。
         val anthropic = config(EndpointKind.ANTHROPIC_MESSAGES).copy(
