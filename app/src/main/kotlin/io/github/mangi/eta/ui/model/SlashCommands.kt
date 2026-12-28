@@ -4,7 +4,7 @@ package io.github.mangi.eta.ui.model
  * 斜杠面板内置命令（补缺口版，借鉴上游 64f0c309 的命令语义）。
  * 均为本地动作、不发给模型；动作本体复用现有入口，这里只定义命令表与候选规则。
  */
-internal enum class SlashCommandId {
+enum class SlashCommandId {
     STOP,
     COMPACT,
     TERMINAL,
