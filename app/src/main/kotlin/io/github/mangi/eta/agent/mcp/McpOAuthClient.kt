@@ -448,10 +448,10 @@ internal class McpOAuthClient(
             .url(serverUrl)
             .post(body)
             .header("Accept", "application/json, text/event-stream")
-            .header(McpHttpClient.HEADER_PROTOCOL_VERSION, "2026-07-28")
+            .header("MCP-Protocol-Version", "2026-07-28")
             .build()
         val call = probeHttp.newCall(request)
-        val binding = controller.register(call::cancel)
+        val binding = controller.register(cancel = call::cancel)
         return try {
             controller.throwIfCancelled()
             call.execute().use { response ->

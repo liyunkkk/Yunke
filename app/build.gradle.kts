@@ -1,6 +1,5 @@
 import java.util.Properties
 
-println("::add-matcher::ci/kotlin-matcher.json")
 
 
 
@@ -12,19 +11,6 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    addTestListener(object : org.gradle.api.tasks.testing.TestListener {
-        override fun beforeSuite(desc: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun afterSuite(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {}
-        override fun beforeTest(desc: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun afterTest(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
-            if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) {
-                val msg = "FAILED_TEST " + desc.className + " " + desc.name + " :: " + result.exception.toString()
-                println("::error::" + msg.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
-            }
-        }
-    })
-}
 
 
 // Compose 语义补丁只适配 Compose 1.12.0-rc01；Miuix 0.9.5-beta03 需要 Compose 1.13，默认关闭。
