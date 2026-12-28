@@ -33,6 +33,7 @@ internal class AgentExecutionService : Service() {
     }
     private val owner = ownerSequence.incrementAndGet()
     private var foregroundActive = false
+    private var lastStartId = 0
     @Volatile private var startRejected = false
     @Volatile private var lastNotifiedAtMs = 0L
     @Volatile private var cachedOpenKey: Pair<String, String?>? = null
@@ -75,6 +76,7 @@ internal class AgentExecutionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_STOP) {
             stopTasks()
         } else {
@@ -134,7 +136,9 @@ internal class AgentExecutionService : Service() {
                 if (instance === this) {
                     foregroundActive = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    // acquire 可能在其他线程发起 startForegroundService：按 startId 停止，
+                    // 有新启动时保留服务并由其 onStartCommand 重新进入前台，避免未及时 startForeground 崩溃。
+                    stopSelf(lastStartId)
                 }
             }
             return

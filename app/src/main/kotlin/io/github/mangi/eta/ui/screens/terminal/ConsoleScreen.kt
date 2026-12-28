@@ -4,6 +4,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,8 +32,9 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +45,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -67,6 +70,8 @@ import io.github.mangi.eta.agent.terminal.TerminalScreenBuffer
 import io.github.mangi.eta.ui.app.ConsoleStore
 import io.github.mangi.eta.ui.app.ConsoleUiState
 import io.github.mangi.eta.ui.app.UserTerminalStore
+import io.github.mangi.eta.ui.components.captureGlassBackdrop
+import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import io.github.mangi.eta.ui.components.toSpanStyle
 import top.yukonga.miuix.kmp.basic.Icon
 import io.github.mangi.eta.ui.components.IconButton
@@ -125,6 +130,7 @@ internal fun ConsoleScreen(
     var showSessions by remember { mutableStateOf(false) }
     var ctrlActive by remember { mutableStateOf(false) }
     var fieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    var followTrigger by remember { mutableIntStateOf(0) }
     val focusRequester = remember { FocusRequester() }
 
     Column(
@@ -148,11 +154,13 @@ internal fun ConsoleScreen(
         ConsoleGrid(
             state = state,
             store = store,
+            followTrigger = followTrigger,
             focusRequester = focusRequester,
             fieldValue = fieldValue,
             onFieldChange = { newValue ->
                 val inserted = diffInserted(fieldValue.text, newValue.text)
                 if (inserted.isNotEmpty()) {
+                    followTrigger += 1
                     val bytes = if (ctrlActive && inserted.length == 1 && inserted[0].isLetter()) {
                         ctrlActive = false
                         (inserted[0].lowercaseChar().code and 0x1F).toChar().toString()
@@ -162,6 +170,7 @@ internal fun ConsoleScreen(
                     store.write(bytes.replace("\n", "\r"))
                 }
                 val deleted = diffDeleted(fieldValue.text, newValue.text)
+                if (deleted > 0) followTrigger += 1
                 repeat(deleted) { store.write("\u007F") }
                 fieldValue = if (newValue.text.length > 64) TextFieldValue("") else newValue
             },
@@ -170,7 +179,7 @@ internal fun ConsoleScreen(
         ConsoleKeyBar(
             ctrlActive = ctrlActive,
             onCtrl = { ctrlActive = !ctrlActive },
-            onKey = { store.write(it) },
+            onKey = { followTrigger += 1; store.write(it) },
         )
     }
 
@@ -276,6 +285,7 @@ private fun ConsoleStatusBar(
 private fun ColumnScope.ConsoleGrid(
     state: ConsoleUiState,
     store: ConsoleStore,
+    followTrigger: Int,
     focusRequester: FocusRequester,
     fieldValue: TextFieldValue,
     onFieldChange: (TextFieldValue) -> Unit,
@@ -307,44 +317,61 @@ private fun ColumnScope.ConsoleGrid(
         }
 
         val frame = state.frame
-        val listState = rememberLazyListState()
-        val atBottom by remember {
-            derivedStateOf {
-                val layoutInfo = listState.layoutInfo
-                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: Int.MAX_VALUE
-                lastVisible >= layoutInfo.totalItemsCount - 1
-            }
-        }
-        LaunchedEffect(frame) {
-            if (atBottom && frame.lines.isNotEmpty()) {
-                listState.scrollToItem(frame.lines.lastIndex)
-            }
-        }
-        val cursorLineIndex = frame.lines.size - frame.screenRows + frame.cursorRow
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) {
-            itemsIndexed(
-                items = frame.lines,
-                key = { _, line -> line.id },
-                contentType = { _, _ -> "console-line" },
-            ) { index, line ->
-                val cursorCol = if (state.connected && frame.cursorVisible && index == cursorLineIndex) {
-                    frame.cursorCol
-                } else {
-                    null
+        val disconnected = state.exited || state.failMessage != null
+        // 按会话隔离滚动与跟底状态，切换会话不沿用上一会话的锚定。
+        key(state.activeSessionId) {
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = frame.lines.lastIndex.coerceAtLeast(0),
+            )
+            val autoFollow = rememberTerminalAutoFollow(listState = listState, contentKey = frame)
+            LaunchedEffect(followTrigger) {
+                if (followTrigger > 0) {
+                    autoFollow.snapToBottom()
                 }
-                ConsoleLine(
-                    line = line,
-                    cursorCol = cursorCol,
-                    defaultColor = defaultColor,
-                    cursorColor = cursorColor,
-                    cursorTextColor = cursorTextColor,
-                    style = cellStyle,
-                )
             }
+            val listBackdrop = rememberGlassBackdrop()
+            val scrollButtonTransition = updateTransition(
+                targetState = autoFollow.showScrollToBottom && !disconnected,
+                label = "consoleGridScrollToBottom",
+            )
+            val buttonActive = scrollButtonTransition.currentState || scrollButtonTransition.targetState
+            val cursorLineIndex = frame.lines.size - frame.screenRows + frame.cursorRow
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(autoFollow.nestedScrollConnection)
+                    .captureGlassBackdrop(if (buttonActive) listBackdrop else null),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
+                itemsIndexed(
+                    items = frame.lines,
+                    key = { _, line -> line.id },
+                    contentType = { _, _ -> "console-line" },
+                ) { index, line ->
+                    val cursorCol = if (state.connected && frame.cursorVisible && index == cursorLineIndex) {
+                        frame.cursorCol
+                    } else {
+                        null
+                    }
+                    ConsoleLine(
+                        line = line,
+                        cursorCol = cursorCol,
+                        defaultColor = defaultColor,
+                        cursorColor = cursorColor,
+                        cursorTextColor = cursorTextColor,
+                        style = cellStyle,
+                    )
+                }
+            }
+            TerminalScrollToBottomButton(
+                transition = scrollButtonTransition,
+                backdrop = listBackdrop,
+                onClick = { autoFollow.scrollToBottom(animate = true) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            )
         }
 
         BasicTextField(
@@ -377,7 +404,7 @@ private fun ColumnScope.ConsoleGrid(
             }
         }
 
-        if (state.exited || state.failMessage != null) {
+        if (disconnected) {
             val view = LocalView.current
             Column(
                 modifier = Modifier

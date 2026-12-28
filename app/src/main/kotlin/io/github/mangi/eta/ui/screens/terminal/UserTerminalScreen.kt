@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,13 +33,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -69,6 +72,8 @@ import io.github.mangi.eta.ui.app.TerminalBlockUi
 import io.github.mangi.eta.ui.app.UserTerminalStore
 import io.github.mangi.eta.ui.app.UserTerminalUiState
 import io.github.mangi.eta.ui.components.ansiPlainText
+import io.github.mangi.eta.ui.components.captureGlassBackdrop
+import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import io.github.mangi.eta.ui.components.ansiToAnnotatedString
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
@@ -97,6 +102,7 @@ internal fun UserTerminalScreen(
     var input by remember { mutableStateOf("") }
     var showTasks by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
+    var followTrigger by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // 从安装页返回后刷新 Linux 就绪态，引导页才会自动让位给终端；守护任务状态一并刷新。
@@ -116,6 +122,7 @@ internal fun UserTerminalScreen(
     fun submit() {
         val command = input.trim()
         if (command.isEmpty()) return
+        followTrigger += 1
         // 运行中输入发给前台进程 stdin，否则作为新命令执行。
         if (state.running) {
             store.sendInput(command)
@@ -141,7 +148,9 @@ internal fun UserTerminalScreen(
                 showLinuxGuide -> LinuxGuide(onOpenEnvironment = onOpenEnvironment)
                 state.blocks.isEmpty() -> EmptyHint(state.failMessage)
                 else -> BlockList(
+                    sessionId = state.activeSessionId,
                     blocks = state.blocks,
+                    followTrigger = followTrigger,
                     onReinput = { input = it },
                 )
             }
@@ -197,36 +206,74 @@ internal fun UserTerminalScreen(
     }
 }
 
+private const val BLOCK_BOTTOM_SENTINEL_KEY = "terminal-block-bottom-sentinel"
+
 @Composable
 private fun BlockList(
+    sessionId: String?,
     blocks: List<TerminalBlockUi>,
+    followTrigger: Int,
     onReinput: (String) -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val atBottom by remember {
-        derivedStateOf {
-            val layoutInfo = listState.layoutInfo
-            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: Int.MAX_VALUE
-            lastVisible >= layoutInfo.totalItemsCount - 1
+    // 按会话隔离滚动与跟底状态，切换会话不沿用上一会话的锚定。
+    key(sessionId) {
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = blocks.size)
+        val tail = blocks.lastOrNull()
+        val contentKey = remember(
+            blocks.size,
+            tail?.id,
+            tail?.revision,
+            tail?.running,
+            tail?.exitCode,
+            tail?.truncated,
+        ) {
+            listOf(blocks.size, tail?.id, tail?.revision, tail?.running, tail?.exitCode, tail?.truncated)
         }
-    }
-    // 输出增长只在用户本来就停留在底部时跟随，向上翻历史不被打断。
-    LaunchedEffect(blocks.size, blocks.lastOrNull()?.output?.length) {
-        if (atBottom && blocks.isNotEmpty()) {
-            listState.scrollToItem(blocks.lastIndex)
-        }
-    }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        items(items = blocks, key = { it.id }) { block ->
-            if (block.isSystem) {
-                SystemBlock(block)
-            } else {
-                CommandBlock(block = block, onReinput = onReinput)
+        val autoFollow = rememberTerminalAutoFollow(listState = listState, contentKey = contentKey)
+        LaunchedEffect(followTrigger) {
+            if (followTrigger > 0) {
+                autoFollow.snapToBottom()
             }
+        }
+        val listBackdrop = rememberGlassBackdrop()
+        val scrollButtonTransition = updateTransition(
+            targetState = autoFollow.showScrollToBottom,
+            label = "blockListScrollToBottom",
+        )
+        val buttonActive = scrollButtonTransition.currentState || scrollButtonTransition.targetState
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(autoFollow.nestedScrollConnection)
+                    .captureGlassBackdrop(if (buttonActive) listBackdrop else null),
+                // 尾部 1.dp 哨兵构成底边距，让单块高于整屏时也能直接滚到块尾。
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 0.dp),
+            ) {
+                items(items = blocks, key = { it.id }) { block ->
+                    if (block.isSystem) {
+                        SystemBlock(block)
+                    } else {
+                        CommandBlock(block = block, onReinput = onReinput)
+                    }
+                }
+                item(key = BLOCK_BOTTOM_SENTINEL_KEY, contentType = "terminal-bottom-sentinel") {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp),
+                    )
+                }
+            }
+            TerminalScrollToBottomButton(
+                transition = scrollButtonTransition,
+                backdrop = listBackdrop,
+                onClick = { autoFollow.scrollToBottom(animate = true) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            )
         }
     }
 }

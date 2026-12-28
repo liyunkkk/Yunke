@@ -5,4 +5,5 @@
     <string name="skills_more_named">%1$s 的更多操作</string>
     <string name="tools_manage_permissions">管理权限</string>
     <string name="tools_view_enhancements">查看系统增强</string>
+    <string name="skill_i18n_unreadable_or_corrupted">SKILL.md 无法读取或已损坏，已跳过；请删除后重新安装该技能</string>
 </resources>

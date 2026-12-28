@@ -117,9 +117,16 @@ internal class AgentRuntimeRunExecutor(
             val githubSkillSource = PublicGitHubSkillSource(appContext.cacheDir, AgentHttpClient.client)
             val assistant = requireNotNull(AssistantRepository.currentProfile(request.assistantId)) { "任务所属助手不存在，请重新发起任务" }
             val enabledSkillIds = assistant.enabledSkillIds.toSet()
-            val (runSkillsRoot, runSkillEntries) = SkillRuntime.createRunSkills(appContext, assistant.id,
+            // 单个损坏 Skill 或索引异常不阻断对话：不可读条目跳过，索引失败时降级为空技能集。
+            val managedSkillEntries = runCatching {
                 skillIndexService.listSkillsForManagement(forceRefresh = true)
-                    .filter { it.installed && it.id in enabledSkillIds }
+            }.getOrElse { error ->
+                AndroidAgentLogger.warn("Agent skill index load skipped: type=${error.safeLogType()}")
+                emptyList()
+            }
+            val (runSkillsRoot, runSkillEntries) = SkillRuntime.createRunSkills(appContext, assistant.id,
+                managedSkillEntries
+                    .filter { it.installed && it.readable && it.id in enabledSkillIds }
                     .filter { SkillCompatibilityChecker.evaluate(it).available })
             unownedSkillRoot = runSkillsRoot
             val skillContext = SkillContext(installedSkills = runSkillEntries)

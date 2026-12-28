@@ -4771,6 +4771,7 @@ internal class AgentAppState(
                     enabled = entry.enabled,
                     installed = entry.installed,
                     capabilities = capabilities,
+                    readable = entry.readable,
                 )
             }
             withContext(Dispatchers.Main) {
@@ -4782,6 +4783,8 @@ internal class AgentAppState(
 
     fun toggleSkill(skillId: String, enabled: Boolean) {
         if (skillsState.isImporting || skillsState.busySkillId != null) return
+        // 不可读/损坏的技能不允许启用（管理页保留删除与覆盖修复入口）。
+        if (enabled && skillsState.skills.firstOrNull { it.id == skillId }?.readable == false) return
         skillsState = skillsState.copy(busySkillId = skillId)
         scope.launch(Dispatchers.IO) {
             val succeeded = runCatching {

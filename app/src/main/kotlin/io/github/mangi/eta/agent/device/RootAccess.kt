@@ -56,6 +56,14 @@ internal object RootAccess {
     fun request(context: Context): Job = startProbe(context, explicit = true)
 
     /**
+     * 进入全局 mount namespace 的 su 参数序列，统一委托 [RootSu]（YuNke 全仓唯一入口，
+     * `su -M`），避免与终端/后台任务的 su 参数不一致。
+     */
+    fun command(script: String): List<String> = RootSu.args(script).toList()
+
+    fun processBuilder(script: String): ProcessBuilder = RootSu.process(script)
+
+    /**
      * 工具或 Runtime 启动阶段等待探测完成；若此前已授过权（last_granted=true）但本次探测处于临时失败态
      * （例如重启后 KernelSU 临时 Root 尚未就绪或超时），在冷却时间后自动复检一次，避免整次进程周期失灵。
      */
@@ -129,7 +137,11 @@ internal object RootAccess {
                     return@launch
                 }
                 val result = runInterruptible {
-                    BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = { true }).use {
+                    BoundedRootCommandExecutor(
+                        logger = AndroidAgentLogger,
+                        rootAvailable = { true },
+                        onRootDenied = {},
+                    ).use {
                         it.execute("id -u", timeoutMillis = 30_000L, maxOutputBytes = 256)
                     }
                 }
@@ -185,6 +197,7 @@ internal fun classifyRootProbeOutcome(
         result.errorCode == "ROOT_UNAVAILABLE" -> RootAccessStatus.UNAVAILABLE
         result.timedOut -> RootAccessStatus.TIMED_OUT
         result.errorCode == "ROOT_INPUT_FAILED" || result.errorCode == "ROOT_OUTPUT_FAILED" -> RootAccessStatus.UNAVAILABLE
+        result.rootGranted -> RootAccessStatus.UNAVAILABLE
         else -> RootAccessStatus.DENIED
     }
     // 临时不可用或超时不擦除历史授权，仅在确认被拒绝时清除 last_granted。
