@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import io.github.mangi.eta.data.model.AppearanceUiStyle
 import io.github.mangi.eta.ui.app.LocalUiStyle
 import com.itos.coui.icons.CouiIcons
 import io.github.mangi.eta.agent.mcp.McpServerManager
+import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
 import io.github.mangi.eta.agent.mcp.validateMcpEndpoint
 import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpProtocolMode
@@ -87,8 +89,44 @@ internal fun McpServersScreen(
             }
         },
     ) {
+        item(key = "host") {
+            val hostStatus by EtaMcpServerHost.status.collectAsStateWithLifecycle()
+            SmallTitle(stringResource(R.string.mcp_group_local_service))
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                ArrowPreference(
+                    title = stringResource(R.string.mcp_host_title),
+                    summary = stringResource(R.string.mcp_host_entry_summary),
+                    endActions = {
+                        Text(
+                            text = if (hostStatus.running) {
+                                stringResource(R.string.mcp_host_status_running)
+                            } else {
+                                stringResource(R.string.status_disabled)
+                            },
+                            fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            color = if (hostStatus.running) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantActions
+                            },
+                        )
+                    },
+                    onClick = { onNavigate(AppRoute.McpServerHost) },
+                )
+            }
+        }
         item(key = "servers") {
-            SmallTitle(stringResource(R.string.mcp_configured_servers, servers.size))
+            SmallTitle(
+                if (servers.isEmpty()) {
+                    stringResource(R.string.mcp_group_external_servers)
+                } else {
+                    stringResource(R.string.mcp_configured_servers, servers.size)
+                },
+            )
             Card(modifier = Modifier.padding(horizontal = 12.dp)) {
                 if (servers.isEmpty()) {
                     ListEmptyState(

@@ -15,6 +15,7 @@ import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
+import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.AssistantRepository
@@ -87,6 +88,7 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         ProviderRepository.init(this)
         AssistantRepository.init(this)
         McpServerRepository.init(this)
+        McpServerHostSettingsRepository.init(this)
         runBlocking(Dispatchers.IO) {
             runCatching {
                 initializeSubAgentConfigurationBeforeWork()

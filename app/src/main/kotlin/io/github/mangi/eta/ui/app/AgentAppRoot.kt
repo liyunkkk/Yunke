@@ -95,6 +95,8 @@ import io.github.mangi.eta.ui.screens.chat.ManageChatsScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
+import io.github.mangi.eta.ui.screens.mcp.McpServerCallsScreen
+import io.github.mangi.eta.ui.screens.mcp.McpServerHostScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
@@ -137,6 +139,8 @@ internal fun AgentAppRoot(
     assistantConversationKey: String? = null,
     requestedScheduledTaskId: String? = null,
     onScheduledTaskOpened: () -> Unit = {},
+    openMcpServerHost: Boolean = false,
+    onMcpServerHostOpened: () -> Unit = {},
     archivedConversationRequest: ArchivedConversationLaunchRequest? = null,
     onArchivedConversationOpened: () -> Unit = {},
     inboundShareUris: List<String> = emptyList(),
@@ -146,6 +150,12 @@ internal fun AgentAppRoot(
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
+    LaunchedEffect(openMcpServerHost) {
+        if (openMcpServerHost) {
+            if (backStack.lastOrNull() != AppRoute.McpServerHost) backStack.add(AppRoute.McpServerHost)
+            onMcpServerHostOpened()
+        }
+    }
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
@@ -1197,6 +1207,15 @@ internal fun AgentAppRoot(
                     onNavigate = { route -> pushRoute(route) },
                     onBack = ::popRoute,
                 )
+            }
+            entry<AppRoute.McpServerHost>(swipeDismiss = swipeDismiss) {
+                McpServerHostScreen(
+                    onNavigate = { route -> pushRoute(route) },
+                    onBack = ::popRoute,
+                )
+            }
+            entry<AppRoute.McpServerCalls>(swipeDismiss = swipeDismiss) {
+                McpServerCallsScreen(onBack = ::popRoute)
             }
             entry<AppRoute.McpServerDetail>(swipeDismiss = swipeDismiss) { route ->
                 McpServerDetailScreen(

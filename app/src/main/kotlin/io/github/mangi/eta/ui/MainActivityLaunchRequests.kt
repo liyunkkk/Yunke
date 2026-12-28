@@ -24,6 +24,9 @@ internal object MainActivityLaunchRequests {
         )
     }
 
+    fun parseMcpServerHostRequest(intent: Intent?): Boolean =
+        intent?.action == MainActivity.ACTION_OPEN_MCP_SERVER_HOST
+
     fun parseScheduledTaskDetailId(intent: Intent?): String? {
         if (intent?.action != MainActivity.ACTION_OPEN_SCHEDULED_TASK_DETAIL) return null
         return intent.getStringExtra(MainActivity.EXTRA_SCHEDULED_TASK_ID)

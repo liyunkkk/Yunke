@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Parcelable
 import android.os.Trace
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -18,18 +19,22 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
 import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.ui.app.AgentAppRoot
 import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.app.AppIconManager
 import io.github.mangi.eta.ui.app.PredictiveBackController
+import io.github.mangi.eta.ui.screens.mcp.McpHostTouchGuard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var assistantConversationKey by mutableStateOf<String?>(null)
     private var archivedConversationRequest by mutableStateOf<ArchivedConversationLaunchRequest?>(null)
     private var openScheduledTaskId by mutableStateOf<String?>(null)
+    private var openMcpServerHost by mutableStateOf(false)
     private var inboundShareUris by mutableStateOf<List<String>>(emptyList())
     private var appliedPredictiveBackEnabled = true
     private var refreshRateWindowResumed = false
@@ -94,6 +99,8 @@ class MainActivity : ComponentActivity() {
                         assistantConversationKey = assistantConversationKey,
                         requestedScheduledTaskId = openScheduledTaskId,
                         onScheduledTaskOpened = { openScheduledTaskId = null },
+                        openMcpServerHost = openMcpServerHost,
+                        onMcpServerHostOpened = { openMcpServerHost = false },
                         archivedConversationRequest = archivedConversationRequest,
                         onArchivedConversationOpened = { archivedConversationRequest = null },
                         inboundShareUris = inboundShareUris,
@@ -112,6 +119,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 已启用的本地 MCP 服务在进程重建后于前台恢复；前台服务不能从后台启动
+        lifecycleScope.launch(Dispatchers.IO) {
+            EtaMcpServerHost.applySettings(applicationContext)
+        }
         refreshRateWindowResumed = true
         applyPreferredRefreshRate()
         // Retry when the decor is attached; never leave a request queued after pause.
@@ -133,6 +144,9 @@ class MainActivity : ComponentActivity() {
         requestedPreferredRefreshRate = null
         super.onPause()
     }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        McpHostTouchGuard.blocks(ev) || super.dispatchTouchEvent(ev)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -231,6 +245,10 @@ class MainActivity : ComponentActivity() {
                 openScheduledTaskId = MainActivityLaunchRequests.parseScheduledTaskDetailId(intent)
                 intent.action = null
             }
+            ACTION_OPEN_MCP_SERVER_HOST -> {
+                openMcpServerHost = MainActivityLaunchRequests.parseMcpServerHostRequest(intent)
+                intent.action = null
+            }
         }
     }
 
@@ -276,6 +294,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_HANDOFF_SOURCE = "io.github.mangi.eta.extra.HANDOFF_SOURCE"
         const val EXTRA_CONVERSATION_KEY = "io.github.mangi.eta.extra.CONVERSATION_KEY"
         const val ACTION_OPEN_SCHEDULED_TASK_DETAIL = "io.github.mangi.eta.action.OPEN_SCHEDULED_TASK_DETAIL"
+        const val ACTION_OPEN_MCP_SERVER_HOST = "io.github.mangi.eta.action.OPEN_MCP_SERVER_HOST"
         const val EXTRA_SCHEDULED_TASK_ID = "io.github.mangi.eta.extra.SCHEDULED_TASK_ID"
     }
 }
