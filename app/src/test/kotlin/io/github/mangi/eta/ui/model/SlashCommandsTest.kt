@@ -45,10 +45,10 @@ class SlashCommandsTest {
     }
 
     @Test fun fuzzyRankingPrefersPrefixOverSubsequence() {
-        // "te" 是 terminal 前缀、export 仅子序列，terminal 应排前。
+        // "te" 是 terminal 前缀；export 中 t 在 e 之后，子序列不成立，不应命中。
         val ranked = ids("te").map { it.spec.id }
         assertEquals(SlashCommandId.TERMINAL, ranked.first())
-        assertTrue(ranked.indexOf(SlashCommandId.TERMINAL) < ranked.indexOf(SlashCommandId.EXPORT))
+        assertTrue(SlashCommandId.EXPORT !in ranked)
         // 子序列也能命中。
         assertEquals(listOf(SlashCommandId.TERMINAL), ids("tml").map { it.spec.id })
         assertTrue(ids("zzzz").isEmpty())
