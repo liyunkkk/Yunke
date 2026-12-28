@@ -480,7 +480,6 @@ class RemoteModelFetcherTest {
         assertEquals(
             listOf(
                 ReasoningEffort.OFF,
-                ReasoningEffort.DEFAULT,
                 ReasoningEffort.LOW,
                 ReasoningEffort.HIGH,
                 ReasoningEffort.MAX,
@@ -494,7 +493,7 @@ class RemoteModelFetcherTest {
         assertEquals(true, mandatory.reasoningCapabilities?.mandatory)
         assertEquals(false, mandatory.reasoningCapabilities?.canDisable)
         assertEquals(
-            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH),
             mandatory.reasoningCapabilities?.selectableEfforts,
         )
 

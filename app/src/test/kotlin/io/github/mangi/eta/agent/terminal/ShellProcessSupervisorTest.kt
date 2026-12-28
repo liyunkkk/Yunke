@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.terminal
 
 import java.io.File
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
@@ -357,7 +356,7 @@ class ShellProcessSupervisorTest {
     @Test
     fun interactiveLinuxPayloadUsesInteractiveModeAndXtermAndPassesSyntaxCheck() {
         val executable = File("/data/app/eta/lib/arm64/libeta_pty.so")
-        val supervisor = ShellProcessSupervisor(ptyExecutable = { executable })
+        val supervisor = ShellProcessSupervisor(userPtyExecutable = { executable })
         val rootfs = "/data/user/0/io.github.mangi.eta/files/terminal/debian/rootfs"
         val payload = supervisor.buildLinuxPayload(
             rootfsPath = rootfs,
