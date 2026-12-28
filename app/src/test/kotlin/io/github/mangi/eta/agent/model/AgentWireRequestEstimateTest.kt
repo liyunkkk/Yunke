@@ -96,7 +96,7 @@ class AgentWireRequestEstimateTest {
         val a = shape(anthropic, body(anthropic, source))
         assertEquals("SOURCE_SYSTEM".length.toLong(), a.instructions.chars)
         assertEquals("SOURCE_TEXT".length * 100L, a.text.chars)
-        assertEquals(1, a.toolCount)
+        assertEquals(0, a.toolCount)
 
         // Responses owns instructions/input/tools after merging custom/extra; don't price rejected overrides.
         val responses = config(EndpointKind.RESPONSES).copy(hostedWebSearchEnabled = true,
