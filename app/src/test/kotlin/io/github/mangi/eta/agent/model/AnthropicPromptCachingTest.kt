@@ -165,27 +165,46 @@ class AnthropicPromptCachingTest {
         assertEquals("1h", control(body).getString("ttl"))
     }
 
-    @Test fun explicitBlockPolicyIsPreservedAndDoesNotMixTtls() {
+    // system/messages 是自定义请求体保留字段（上游 b8f209f9）：旧配置里的覆盖在请求边界被过滤，
+    // 生成内容与默认缓存标记不受影响；显式块级策略只能来自最终请求体本身，见下方直测。
+    @Test fun protectedSystemOverrideIsIgnoredAndDefaultsStillApply() {
         val customSystem = """[{"type":"text","text":"caller system","cache_control":{"type":"ephemeral","ttl":"1h"}}]"""
         val body = build(JSONArray().put(msg("system", "generated")).put(msg("user", "hello")),
             JSONArray().put(tool("tool")), listOf(custom("system", customSystem)))
+        assertEquals(3, markerCount(body))
+        assertEquals("generated", body.getJSONArray("system").getJSONObject(0).getString("text"))
+        assertEquals("1h", control(body.getJSONArray("system").getJSONObject(0)).getString("ttl"))
+    }
+
+    @Test fun explicitBlockPolicyInFinalBodyIsPreservedAndDoesNotMixTtls() {
+        val body = JSONObject()
+            .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", "caller system")
+                .put("cache_control", JSONObject().put("type", "ephemeral").put("ttl", "1h"))))
+            .put("tools", JSONArray().put(JSONObject().put("name", "tool")))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content",
+                JSONArray().put(JSONObject().put("type", "text").put("text", "hello")))))
+        AnthropicPromptCaching.applyDefaults(body)
         assertEquals(1, markerCount(body))
         assertEquals("1h", control(body.getJSONArray("system").getJSONObject(0)).getString("ttl"))
     }
 
-    @Test fun customMessageContentReceivesTheFinalDefaultMarker() {
+    @Test fun protectedMessagesOverrideIsIgnoredAndGeneratedFinalBlockIsMarked() {
         val customMessages = """[{"role":"user","content":"override"}]"""
         val body = build(JSONArray().put(msg("user", "generated")),
             body = listOf(custom("messages", customMessages)))
         val block = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content").getJSONObject(0)
-        assertEquals("override", block.getString("text"))
+        assertEquals("generated", block.getString("text"))
         assertEquals("ephemeral", control(block).getString("type"))
     }
 
-    @Test fun explicitMessagePolicyAndNullTopLevelPreferenceRemainCallerOwned() {
-        val override = """[{"role":"user","content":[{"type":"text","text":"override","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]"""
-        val messagePolicy = build(JSONArray().put(msg("system", "generated")).put(msg("user", "hello")),
-            JSONArray().put(tool("tool")), listOf(custom("messages", override)))
+    @Test fun explicitMessagePolicyInFinalBodyAndNullTopLevelPreferenceRemainCallerOwned() {
+        val messagePolicy = JSONObject()
+            .put("system", JSONArray().put(JSONObject().put("type", "text").put("text", "generated")))
+            .put("tools", JSONArray().put(JSONObject().put("name", "tool")))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content",
+                JSONArray().put(JSONObject().put("type", "text").put("text", "override")
+                    .put("cache_control", JSONObject().put("type", "ephemeral").put("ttl", "1h"))))))
+        AnthropicPromptCaching.applyDefaults(messagePolicy)
         assertEquals(1, markerCount(messagePolicy))
         assertEquals("1h", control(messagePolicy.getJSONArray("messages").getJSONObject(0)
             .getJSONArray("content").getJSONObject(0)).getString("ttl"))
@@ -196,14 +215,15 @@ class AnthropicPromptCachingTest {
         assertFalse(disabled.getJSONArray("tools").getJSONObject(0).has("cache_control"))
     }
 
-    @Test fun systemOverrideDoesNotReuseGeneratedStableBoundaryIndex() {
+    @Test fun protectedSystemOverrideDoesNotReplaceGeneratedStableBoundary() {
         val original = JSONArray().put(msg("system", "stable")
             .put(AnthropicPromptCaching.SYSTEM_BOUNDARY_KEY, true)).put(msg("user", "hello"))
         val override = """[{"type":"text","text":"custom first"},{"type":"text","text":"custom last"}]"""
         val body = build(original, body = listOf(custom("system", override)))
         val system = body.getJSONArray("system")
-        assertFalse(system.getJSONObject(0).has("cache_control"))
-        assertTrue(system.getJSONObject(1).has("cache_control"))
+        assertEquals(1, system.length())
+        assertEquals("stable", system.getJSONObject(0).getString("text"))
+        assertTrue(system.getJSONObject(0).has("cache_control"))
     }
 
     @Test fun schemaPropertyNamedCacheControlIsNotTreatedAsAnExplicitBreakpoint() {
