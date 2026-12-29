@@ -49,13 +49,14 @@ internal object BrowserSnapshotEnhancement {
 
     const val MAX_MARKS = 60
 
+    // ARGB literals (Color.rgb values) so object init stays unit-test safe.
     private val BADGE_COLORS = intArrayOf(
-        Color.rgb(21, 101, 192),
-        Color.rgb(198, 40, 40),
-        Color.rgb(46, 125, 50),
-        Color.rgb(106, 27, 154),
-        Color.rgb(230, 81, 0),
-        Color.rgb(0, 105, 92),
+        0xFF1565C0.toInt(),
+        0xFFC62828.toInt(),
+        0xFF2E7D32.toInt(),
+        0xFF6A1B9A.toInt(),
+        0xFFE65100.toInt(),
+        0xFF00695C.toInt(),
     )
 
     /**
