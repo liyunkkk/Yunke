@@ -75,6 +75,10 @@ class BrowserUseManager(
     companion object {
         private const val TAG = "BrowserUseManager"
         private const val NAVIGATION_TIMEOUT_MS = 30_000L
+        /** How long a click/submit may take to start navigating (039a1356). */
+        private const val NAVIGATION_START_WAIT_MS = 800L
+        /** Cap on waiting for that navigation to finish before reporting. */
+        private const val NAVIGATION_FINISH_WAIT_MS = 8_000L
         private const val JS_EVALUATION_TIMEOUT_MS = 8_000L
         private const val SCREENSHOT_QUALITY = 80        // Explicit screenshot action (iOS: 0.8)
         private const val SNAPSHOT_QUALITY = 70          // Auto-snapshot after visual-change actions (iOS: 0.7)
@@ -131,9 +135,11 @@ class BrowserUseManager(
                 allowFileAccess = true
                 allowContentAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                val ua = customUA ?: profile.userAgentString
-                if (ua != null) userAgentString = ua
             }
+            // UA string + Client Hints from the real kernel version
+            // (608cb4c7); custom UA verbatim. Feature-detected inside.
+            BrowserEngineCompat.applyUserAgent(webView, profile, customUA)
+            BrowserEngineCompat.applyOffscreenPreRaster(webView)
             // T-android-webview-v3-port: enable first- + third-party cookies.
             // WebView ships with third-party cookies disabled by default; that
             // breaks hCaptcha / Turnstile / reCAPTCHA flows where the
@@ -183,6 +189,27 @@ class BrowserUseManager(
      * like the other diagnostics here. See [InterceptedDialogQueue].
      */
     private val dialogQueue = InterceptedDialogQueue()
+
+    /**
+     * Cross-origin iframe snapshot aggregation (ec8d78c5), read-only.
+     * Attached in init when DocumentStartJS/WebMessageListener exist;
+     * otherwise snapshots simply cover the top frame as before.
+     */
+    private val frameBridge = BrowserFrameBridge()
+
+    /**
+     * External deep links / popups this tab intercepted instead of silently
+     * leaving the app, drained into the next tool result (like dialogs).
+     * Only the scheme label is recorded — deep-link URLs can carry tokens.
+     */
+    private val interceptedNavigation = ArrayDeque<String>()
+
+    /** True while the user has taken over this tab's pool; deep links the
+     *  user taps themselves must not be blocked as agent navigation. */
+    @Volatile var userControlling: Boolean = false
+
+    /** True after [pauseOffscreen] (hot retention); resumed on next action. */
+    @Volatile private var offscreenPaused: Boolean = false
 
     private val _pageTitle = MutableStateFlow("")
     val pageTitle: StateFlow<String> = _pageTitle.asStateFlow()
@@ -364,6 +391,8 @@ class BrowserUseManager(
         } else webView.addJavascriptInterface(jsBridge, "__minis__")
         setupWebViewClient()
         setupWebChromeClient()
+        // Read-only cross-origin frame aggregation; no-op when unsupported.
+        frameBridge.attachOnMain(webView)
         // Intercept page-triggered downloads (Content-Disposition attachment,
         // <a download>, unrenderable MIME types). Without a listener, WebView
         // silently drops these — the user taps "download" and nothing happens.
@@ -584,13 +613,31 @@ class BrowserUseManager(
                 request: WebResourceRequest,
             ): Boolean {
                 if (researchMode) return !io.github.mangi.eta.agent.browser.ChildBrowserPolicy.isWebUrl(request.url.toString())
-                // Eta does not automatically open external Google auth or other apps.
+                // Popup/deep-link protection (ec8d78c5): while the agent is
+                // driving, a page-chosen external scheme (intent://,
+                // taobao://, tel:, …) must not silently pull the user into
+                // another app. Block it and report the scheme to the model.
+                // During user takeover the tap is the user's own, so route
+                // it through the normal external-scheme handler instead.
+                val url = request.url.toString()
+                if (!userControlling && BrowserEngineCompat.isExternalAppScheme(url)) {
+                    recordInterceptedNavigation(
+                        "external deep link blocked (scheme=" +
+                            BrowserEngineCompat.externalSchemeLabel(url) + ")",
+                    )
+                    return true
+                }
                 return io.github.mangi.eta.agent.browser.ported.ui.browser.BrowserExternalSchemeHandler
                     .handle(
                         view.context,
                         request.url,
-                        io.github.mangi.eta.agent.browser.ported.ui.browser.BrowserExternalSchemeHandler
-                            .Origin.AGENT_BACKGROUND,
+                        if (userControlling) {
+                            io.github.mangi.eta.agent.browser.ported.ui.browser.BrowserExternalSchemeHandler
+                                .Origin.USER_INITIATED
+                        } else {
+                            io.github.mangi.eta.agent.browser.ported.ui.browser.BrowserExternalSchemeHandler
+                                .Origin.AGENT_BACKGROUND
+                        },
                     )
             }
 
@@ -608,6 +655,8 @@ class BrowserUseManager(
                 navigationError = null
                 _isLoading.value = true
                 _currentURL.value = url.orEmpty()
+                // Sub-frame channels belong to the previous document.
+                frameBridge.onMainNavigationStarted()
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -638,6 +687,16 @@ class BrowserUseManager(
                         "window.dispatchEvent(new Event('resize'));", null,
                     )
                 }, 80)
+                // Desktop viewport lock (039a1356/608cb4c7): pin layout width
+                // to the agent viewport so responsive pages do not collapse
+                // to the phone CSS width. Mobile profile keeps page meta.
+                if (currentProfile == UserAgentProfile.DESKTOP_CHROME) {
+                    val cssWidth = lastAppliedViewport?.first
+                        ?: currentProfile.viewportSize.first
+                    view.evaluateJavascript(
+                        BrowserEngineCompat.desktopViewportMetaScript(cssWidth), null,
+                    )
+                }
             }
 
             override fun onReceivedError(
@@ -784,9 +843,17 @@ class BrowserUseManager(
                 view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message
             ): Boolean {
                 if (destroyed) return false
-                if (researchMode) return false
+                if (researchMode) {
+                    recordInterceptedNavigation("popup window blocked (child browser)")
+                    return false
+                }
+                if (onNewWindow == null) {
+                    recordInterceptedNavigation("popup window blocked (no tab handler)")
+                    return false
+                }
+                // Existing tab-pool path: subject to the global tab budget.
                 onNewWindow?.invoke(resultMsg)
-                return onNewWindow != null
+                return true
             }
 
             override fun onCloseWindow(window: WebView) {
@@ -889,6 +956,49 @@ class BrowserUseManager(
      */
     fun drainInterceptedDialogReport(): String? = dialogQueue.drainReport()
 
+    private fun recordInterceptedNavigation(event: String) {
+        synchronized(interceptedNavigation) {
+            if (interceptedNavigation.size >= 8) interceptedNavigation.removeFirst()
+            interceptedNavigation.addLast(event)
+        }
+        Log.i(TAG, "[Navigation] intercepted: $event")
+    }
+
+    /**
+     * Drain intercepted deep-link/popup events into text for the model, or
+     * null when nothing was intercepted. Reported exactly once, like dialogs.
+     */
+    fun drainInterceptedNavigationReport(): String? {
+        val events = synchronized(interceptedNavigation) {
+            if (interceptedNavigation.isEmpty()) return null
+            interceptedNavigation.toList().also { interceptedNavigation.clear() }
+        }
+        return buildString {
+            appendLine("[Intercepted navigation] The page tried to leave the agent browser; " +
+                "the attempt was blocked and the current page is unchanged:")
+            events.forEach { appendLine("  - $it") }
+        }
+    }
+
+    /**
+     * Hot retention (039a1356, adapted): pause this off-screen WebView after
+     * an idle stretch instead of destroying it, so a follow-up turn reuses
+     * the warm page. Only the per-view onPause is used — pauseTimers() is
+     * process-global and would freeze every other tab. The pool's existing
+     * idle eviction still destroys the tab later; user takeover resumes.
+     */
+    fun pauseOffscreen() {
+        if (destroyed || offscreenPaused || userControlling) return
+        offscreenPaused = true
+        runCatching { webView.onPause() }
+    }
+
+    fun resumeOffscreen() {
+        if (destroyed || !offscreenPaused) return
+        offscreenPaused = false
+        runCatching { webView.onResume() }
+    }
+
     // -- Execute Action --
 
     suspend fun execute(input: BrowserActionInput): BrowserActionResult {
@@ -923,6 +1033,8 @@ class BrowserUseManager(
                 "Child browser is read-only; ${input.action.value} is not permitted",
             )
         }
+        // A hot-retained (paused) tab wakes before it is driven again.
+        withContext(Dispatchers.Main) { resumeOffscreen() }
         val prevUrl = withContext(Dispatchers.Main) { webView.url }
         var result: BrowserActionResult = when (input.action) {
             BrowserAction.GO_BACK -> return navigateHistory(-1, input.timeoutMs)
@@ -932,15 +1044,19 @@ class BrowserUseManager(
             BrowserAction.NAVIGATE -> navigate(input.url)
             BrowserAction.SCREENSHOT -> return screenshot(fullPage = input.fullPage)
             BrowserAction.CLICK -> click(input.selector, input.coordinateX, input.coordinateY)
-            BrowserAction.TYPE -> evaluateAndReturn(io.github.mangi.eta.agent.browser.BrowserDomScripts.wrap(
-                io.github.mangi.eta.agent.browser.BrowserDomScripts.type(input.selector, input.coordinateX, input.coordinateY, input.text.orEmpty(), input.submit)))
+            BrowserAction.TYPE -> {
+                val typed = evaluateAndReturn(io.github.mangi.eta.agent.browser.BrowserDomScripts.wrap(
+                    io.github.mangi.eta.agent.browser.BrowserDomScripts.type(input.selector, input.coordinateX, input.coordinateY, input.text.orEmpty(), input.submit)))
+                if (input.submit && typed.success) awaitNavigationAfterAction(prevUrl, typed) else typed
+            }
             BrowserAction.GET_TEXT -> return readWithEta(input, false)
             BrowserAction.SCROLL -> scroll(input.selector, input.direction, input.amount)
             BrowserAction.GET_PAGE_INFO -> return getPageInfo()
             BrowserAction.EXECUTE_JS -> return executeJS(input.script)
-            BrowserAction.FIND_ELEMENTS -> return evaluateAndReturn(
-                io.github.mangi.eta.agent.browser.BrowserDomScripts.wrap(
-                    io.github.mangi.eta.agent.browser.BrowserDomScripts.findElements(input.selector)))
+            BrowserAction.FIND_ELEMENTS -> return appendSnapshotMarks(
+                evaluateAndReturn(
+                    io.github.mangi.eta.agent.browser.BrowserDomScripts.wrap(
+                        io.github.mangi.eta.agent.browser.BrowserDomScripts.findElements(input.selector))))
             BrowserAction.HOVER -> evaluateAndReturn(io.github.mangi.eta.agent.browser.BrowserDomScripts.wrap(
                 io.github.mangi.eta.agent.browser.BrowserDomScripts.hover(input.selector, input.coordinateX, input.coordinateY)))
             BrowserAction.GET_READABLE -> return readWithEta(input, true)
@@ -1159,7 +1275,12 @@ class BrowserUseManager(
             Log.i(TAG, "full_page stretch: ${savedW}x$cssCappedHeight CSS (px=$cappedPx, original=$scrollHeightPx, truncated=$truncated)")
         }
 
-        val bitmap = try {
+        // Set-of-Marks (ec8d78c5): capture refs against the same viewport
+        // the bitmap will show. Full-page stretches the viewport, so marks
+        // would not line up there and are skipped.
+        val snapshot = if (fullPage) null else captureSnapshotMarks()
+
+        val captured = try {
             captureWebViewBitmap()
         } finally {
             if (didStretch) {
@@ -1168,6 +1289,30 @@ class BrowserUseManager(
                 }
             }
         } ?: return BrowserActionResult.error("Failed to capture screenshot")
+
+        var marksCount = 0
+        val bitmap = if (snapshot != null && snapshot.first.isNotEmpty()) {
+            val (annotated, drawn) = BrowserSnapshotEnhancement.annotate(
+                captured,
+                snapshot.first,
+                snapshot.second.viewportWidth,
+                snapshot.second.viewportHeight,
+            )
+            // marks_count describes the returned image (608cb4c7): count
+            // only marks actually drawn inside this viewport region.
+            marksCount = minOf(
+                drawn,
+                BrowserSnapshotEnhancement.countMarksInRegion(
+                    snapshot.first,
+                    snapshot.second.viewportWidth,
+                    snapshot.second.viewportHeight,
+                ),
+            )
+            if (annotated !== captured) captured.recycle()
+            annotated
+        } else {
+            captured
+        }
 
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, SCREENSHOT_QUALITY, out)
@@ -1190,8 +1335,14 @@ class BrowserUseManager(
             originalHeightPx = originalHeightPx,
         )
 
+        val marksText = if (snapshot != null && marksCount > 0) {
+            "\n  marks_count: $marksCount\n" +
+                BrowserSnapshotEnhancement.formatMarks(snapshot.first.take(marksCount))
+        } else {
+            ""
+        }
         return BrowserActionResult(
-            text = meta, base64Image = base64, imageFilePath = file.absolutePath
+            text = meta + marksText, base64Image = base64, imageFilePath = file.absolutePath
         )
     }
 
@@ -1309,7 +1460,109 @@ class BrowserUseManager(
             x != null && y != null -> BrowserUseJS.clickCoordinate(x, y)
             else -> return BrowserActionResult.error("click requires 'selector' or 'coordinate_x'/'coordinate_y'")
         }
-        return evaluateAndReturn(js)
+        // 9-point occlusion probe (ec8d78c5), report-only: YuNke's contract
+        // still allows clicking covered elements, so this never blocks.
+        val occlusionNote = try {
+            val raw = evaluateJavascript(
+                BrowserSnapshotEnhancement.occlusionScript(selector, x, y),
+            )
+            val obj = JSONObject(raw)
+            if (obj.optBoolean("found") && obj.optBoolean("occluded")) {
+                val occluder = obj.optString("occluder").takeIf { it.isNotBlank() }
+                "\n[Occlusion] Target is covered at all 9 sampled points" +
+                    (occluder?.let { " by <$it>" } ?: "") +
+                    "; the click was still dispatched. Close the overlay or scroll if it had no effect."
+            } else {
+                ""
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            ""
+        }
+        val prevUrl = withContext(Dispatchers.Main) { webView.url }
+        val result = evaluateAndReturn(js)
+        val withOcclusion = if (occlusionNote.isNotEmpty()) {
+            result.copy(text = result.text + occlusionNote)
+        } else {
+            result
+        }
+        return if (withOcclusion.success) {
+            awaitNavigationAfterAction(prevUrl, withOcclusion)
+        } else {
+            withOcclusion
+        }
+    }
+
+    /**
+     * Click/submit navigation wait (039a1356): give a navigation a short
+     * window to start, wait for it to finish, then write the live URL/title
+     * back into the result instead of leaving the model on the stale page.
+     * SPA clicks that never navigate only pay the short start window.
+     */
+    private suspend fun awaitNavigationAfterAction(
+        prevUrl: String?,
+        result: BrowserActionResult,
+    ): BrowserActionResult {
+        val started = withTimeoutOrNull(NAVIGATION_START_WAIT_MS) {
+            while (true) {
+                val url = withContext(Dispatchers.Main) { webView.url }
+                if (_isLoading.value || (url != null && prevUrl != null &&
+                        url.substringBefore("#") != prevUrl.substringBefore("#"))) {
+                    break
+                }
+                delay(50)
+            }
+            true
+        } ?: false
+        if (!started) return result
+        withTimeoutOrNull(NAVIGATION_FINISH_WAIT_MS) {
+            while (_isLoading.value) delay(50)
+            true
+        }
+        val url = _currentURL.value.ifEmpty {
+            withContext(Dispatchers.Main) { webView.url.orEmpty() }
+        }
+        val title = _pageTitle.value
+        if (url.isEmpty() || url == prevUrl) return result
+        return result.copy(
+            text = result.text + "\n[Navigation] Page navigated to $url" +
+                if (title.isNotEmpty()) " (title: $title)" else "",
+        )
+    }
+
+    /**
+     * Capture the semantic snapshot (top frame + same-origin frames via JS,
+     * cross-origin frames via [frameBridge]) and merge the marks. Returns
+     * null when the page cannot be snapshotted; callers degrade silently.
+     */
+    private suspend fun captureSnapshotMarks(): Pair<List<BrowserMark>, BrowserSnapshotCapture>? {
+        val raw = try {
+            evaluateJavascript(BrowserSnapshotEnhancement.captureScript())
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return null
+        }
+        val capture = BrowserSnapshotEnhancement.parseCapture(raw) ?: return null
+        val subFrameMarks = if (frameBridge.attached && capture.iframeLayouts.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                runCatching { frameBridge.collectSubFrameMarks(capture.iframeLayouts) }
+                    .getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
+        }
+        val marks = BrowserSnapshotEnhancement.mergeMarks(capture.marks, subFrameMarks)
+        return marks to capture
+    }
+
+    /** Append short-ref marks to a read result; unchanged on any failure. */
+    private suspend fun appendSnapshotMarks(result: BrowserActionResult): BrowserActionResult {
+        if (!result.success) return result
+        val (marks, _) = captureSnapshotMarks() ?: return result
+        if (marks.isEmpty()) return result
+        return result.copy(
+            text = result.text + "\n" + BrowserSnapshotEnhancement.formatMarks(marks),
+        )
     }
 
     // -- Type --
@@ -1338,9 +1591,83 @@ class BrowserUseManager(
     private suspend fun scroll(selector: String?, direction: ScrollDirection?, amount: Int?): BrowserActionResult {
         val dir = direction ?: ScrollDirection.DOWN
         val px = amount ?: 500
-        val js = BrowserUseJS.scroll(dir, px, selector)
-        return evaluateJSAndParse(js)
+        val raw = try {
+            evaluateJavascript(BrowserUseJS.scroll(dir, px, selector))
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+        val json = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (json == null || json.has("error")) {
+            return evaluateJSAndParse(BrowserUseJS.scroll(dir, px, selector))
+        }
+        if (json.optBoolean("moved")) {
+            return BrowserActionResult(text = formatJSONResult(json))
+        }
+        // Native-gesture fallback (039a1356): some pages only respond to a
+        // real touch swipe (custom scrollers, pointer-event handlers).
+        // Scroll-only gesture; allowed for read-only children like scroll.
+        val fallbackMoved = nativeSwipeScroll(dir, px)
+        val after = try {
+            evaluateJavascript("window.scrollY || document.documentElement.scrollTop || 0")
+                .trim().toDoubleOrNull()?.toInt()
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+        return BrowserActionResult(
+            text = buildString {
+                appendLine("Scrolled ${dir.value} ${px}px (native gesture fallback)")
+                appendLine("  Gesture dispatched: $fallbackMoved")
+                if (after != null) append("  Scroll Y: $after")
+            }.trimEnd(),
+            success = fallbackMoved,
+        )
+        // Note: at the page edge neither JS nor gesture can move further;
+        // dispatch success mirrors the previous scrolled:true contract.
     }
+
+    /** Dispatch a vertical touch swipe at the viewport centre. Main thread. */
+    private suspend fun nativeSwipeScroll(direction: ScrollDirection, amountPx: Int): Boolean =
+        withContext(Dispatchers.Main) {
+            if (destroyed) return@withContext false
+            runCatching {
+                val density = webView.resources.displayMetrics.density
+                val width = webView.width.takeIf { it > 0 }
+                    ?: (currentProfile.viewportSize.first * density).toInt()
+                val height = webView.height.takeIf { it > 0 }
+                    ?: (currentProfile.viewportSize.second * density).toInt()
+                val cx = width / 2f
+                val travel = (amountPx * density).coerceIn(80f, height * 0.8f)
+                val startY = if (direction == ScrollDirection.DOWN) {
+                    height / 2f + travel / 2f
+                } else {
+                    height / 2f - travel / 2f
+                }
+                val endY = if (direction == ScrollDirection.DOWN) {
+                    height / 2f - travel / 2f
+                } else {
+                    height / 2f + travel / 2f
+                }
+                val downTime = android.os.SystemClock.uptimeMillis()
+                fun event(action: Int, y: Float, offsetMs: Long) =
+                    android.view.MotionEvent.obtain(
+                        downTime, downTime + offsetMs, action, cx, y, 0,
+                    )
+                val events = listOf(
+                    event(android.view.MotionEvent.ACTION_DOWN, startY, 0),
+                    event(android.view.MotionEvent.ACTION_MOVE, (startY + endY) / 2f, 60),
+                    event(android.view.MotionEvent.ACTION_MOVE, endY, 120),
+                    event(android.view.MotionEvent.ACTION_UP, endY, 160),
+                )
+                try {
+                    events.forEach { webView.dispatchTouchEvent(it) }
+                } finally {
+                    events.forEach { it.recycle() }
+                }
+                true
+            }.getOrDefault(false)
+        }
 
     // -- Get Page Info --
 
@@ -1352,7 +1679,9 @@ class BrowserUseManager(
             if (e is kotlinx.coroutines.CancellationException) throw e
             "history_unavailable=true"
         }
-        return result.copy(text = result.text + "\n" + history)
+        val frames = "frames_tracked=${frameBridge.trackedFrameCount()}, " +
+            "frame_bridge=${if (frameBridge.attached) "on" else "unsupported"}"
+        return result.copy(text = result.text + "\n" + history + "\n" + frames)
     }
 
     // -- Execute JS --
@@ -1543,11 +1872,7 @@ class BrowserUseManager(
     fun setUserAgent(profile: UserAgentProfile, customUA: String? = null) {
         if (destroyed) return
         currentProfile = profile
-        val ua = if (profile == UserAgentProfile.CUSTOM && !customUA.isNullOrEmpty()) customUA
-            else profile.userAgentString
-        if (ua != null) {
-            webView.settings.userAgentString = ua
-        }
+        BrowserEngineCompat.applyUserAgent(webView, profile, customUA)
         applyViewport()
         if (_currentURL.value.isNotEmpty()) {
             webView.reload()
@@ -1608,16 +1933,13 @@ class BrowserUseManager(
     private suspend fun setUserAgent(profile: UserAgentProfile?): BrowserActionResult {
         val newProfile = profile ?: UserAgentProfile.MOBILE_CHROME
         currentProfile = newProfile
-        val ua = newProfile.userAgentString
         // Every WebView method must be called on the main thread, but the
         // offload handler's `runBlocking { ... execute(...) }` dispatches on
         // a worker. `applyViewport(...)` measures/layouts the detached
         // WebView; settings / reload likewise. Hop to main so we don't
         // crash with "A WebView method was called on thread 'worker-N'".
         withContext(Dispatchers.Main) {
-            if (ua != null) {
-                webView.settings.userAgentString = ua
-            }
+            BrowserEngineCompat.applyUserAgent(webView, newProfile)
             applyViewport()
             val oldUrl = _currentURL.value
             if (oldUrl.isNotEmpty()) {
@@ -1795,6 +2117,7 @@ class BrowserUseManager(
         pendingEvaluations.toList().forEach { it.cancel(failure) }
         pendingEvaluations.clear()
         clearAsyncJsRequest()
+        frameBridge.detach()
         childReplyBridge.endAll()
         childAbortKeys.clear()
         asyncScope.cancel()
