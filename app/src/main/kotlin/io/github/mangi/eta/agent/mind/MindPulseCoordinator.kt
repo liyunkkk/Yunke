@@ -15,6 +15,7 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.MindTombstoneEntity
 import io.github.mangi.eta.data.mind.MindPulseBudget
 import io.github.mangi.eta.data.mind.MindPulseCollector
+import io.github.mangi.eta.data.mind.MindSourceCollector
 import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AssistantRepository
@@ -161,18 +162,32 @@ internal object MindPulseCoordinator {
                 .activeTombstones(assistantId, nowMs)
                 .map { it.fingerprint }
                 .toSet()
-            val collection = MindPulseCollector.collect(
+            val suppressed: (String) -> Boolean = { text ->
+                MindVaultRepository.isSuppressed(
+                    assistantId, queryOrTopic = text, nowMs = nowMs,
+                ) || MindVaultRepository.computeSuppressionFingerprint("topic", text) in
+                    dbFingerprints ||
+                    MindVaultRepository.computeSuppressionFingerprint("item_text", text) in
+                    dbFingerprints
+            }
+            val sessionCollection = MindPulseCollector.collect(
                 database = database,
                 assistantId = assistantId,
                 nowMs = nowMs,
-                suppressed = { text ->
-                    MindVaultRepository.isSuppressed(
-                        assistantId, queryOrTopic = text, nowMs = nowMs,
-                    ) || MindVaultRepository.computeSuppressionFingerprint("topic", text) in
-                        dbFingerprints ||
-                        MindVaultRepository.computeSuppressionFingerprint("item_text", text) in
-                        dbFingerprints
-                },
+                suppressed = suppressed,
+            )
+            // 阶段 2b：源级开关默认关；开启且明示确认后才采集日历/通知。
+            val sourceResult = MindSourceCollector.collect(
+                context = context,
+                database = database,
+                assistantId = assistantId,
+                nowMs = nowMs,
+                suppressed = suppressed,
+            )
+            val collection = sessionCollection.copy(
+                pendingWatermarks =
+                    sessionCollection.pendingWatermarks + sourceResult.pendingWatermarks,
+                externalSignals = sourceResult.signals,
             )
             if (collection.isEmpty) {
                 // 无新信号也提交水位线（全是 tool/thinking 的会话），避免反复重扫。
@@ -195,8 +210,9 @@ internal object MindPulseCoordinator {
             )
 
             // 账本：优先实际用量，拿不到时按信号字符数粗估（约 2 字 1 token）。
-            val estimated = (collection.conversations
-                .sumOf { conv -> conv.messages.sumOf { it.text.length } } / 2)
+            val estimated = ((collection.conversations
+                .sumOf { conv -> conv.messages.sumOf { it.text.length } } +
+                collection.externalChars) / 2)
                 .coerceAtLeast(1)
             MindPulseBudget.record(
                 if (recordedTokens > 0) recordedTokens else estimated,
@@ -213,6 +229,15 @@ internal object MindPulseCoordinator {
                 )
             }
             database.mindPulseDao().upsertWatermarks(collection.pendingWatermarks)
+            // 阶段 3：深研+主动推送默认关，门禁在 MindDeepResearch 内收紧；
+            // 失败静默，不影响本轮脉搏结果。
+            MindDeepResearch.maybeRun(
+                context = context,
+                assistantId = assistantId,
+                candidate = applied.research,
+                manual = manual,
+                nowMs = nowMs,
+            )
             PulseResult(
                 focusWritten = applied.focusWritten,
                 memoryWritten = applied.memoryWritten,

@@ -82,6 +82,39 @@ internal class NotificationHistoryRepository(context: Context) {
             .toString()
     }
 
+    internal data class NotificationRow(
+        val packageName: String,
+        val title: String?,
+        val text: String?,
+        val postedAt: Long,
+    )
+
+    /** Mind 通知源增量读取：水位线之后、按时间升序、最多 [limit] 条。 */
+    fun recentSince(sinceMs: Long, limit: Int): List<NotificationRow> =
+        database.readableDatabase.query(
+            TABLE,
+            arrayOf("package_name", "title", "text", "posted_at"),
+            "posted_at>?",
+            arrayOf(sinceMs.toString()),
+            null,
+            null,
+            "posted_at ASC",
+            limit.coerceIn(1, 200).toString(),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(
+                        NotificationRow(
+                            packageName = cursor.getString(0).orEmpty(),
+                            title = cursor.getString(1),
+                            text = cursor.getString(2),
+                            postedAt = cursor.getLong(3),
+                        ),
+                    )
+                }
+            }
+        }
+
     private fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
         beginTransaction()
         try {

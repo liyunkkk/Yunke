@@ -36,12 +36,26 @@ internal object MindPulseCollector {
         val messages: List<SignalMessage>,
     )
 
+    /** 阶段 2b 外部源信号：日历 T2 / 通知 T3，信任等级由代码打标。 */
+    internal enum class ExternalSource { CALENDAR, NOTIFICATION }
+
+    internal data class ExternalSignal(
+        val source: ExternalSource,
+        val trustLevel: String,
+        val text: String,
+    )
+
     internal data class Collection(
         val conversations: List<SignalConversation>,
         val pendingWatermarks: List<MindPulseWatermarkEntity>,
+        val externalSignals: List<ExternalSignal> = emptyList(),
     ) {
-        val isEmpty: Boolean get() = conversations.isEmpty()
-        val messageCount: Int get() = conversations.sumOf { it.messages.size }
+        val isEmpty: Boolean
+            get() = conversations.isEmpty() && externalSignals.isEmpty()
+        val messageCount: Int
+            get() = conversations.sumOf { it.messages.size } + externalSignals.size
+        val hasConversationSignals: Boolean get() = conversations.isNotEmpty()
+        val externalChars: Int get() = externalSignals.sumOf { it.text.length }
     }
 
     // ── 纯逻辑（单测覆盖） ────────────────────────────────────────────────

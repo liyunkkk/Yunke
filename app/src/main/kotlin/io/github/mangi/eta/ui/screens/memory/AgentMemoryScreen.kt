@@ -31,6 +31,8 @@ import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.mind.MindVolume
 import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.data.mind.MindPulseBudget
+import io.github.mangi.eta.data.mind.MindSourceCollector
+import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.data.mind.MindWriteResult
 import io.github.mangi.eta.ui.components.OverlayDropdownPreference
 import io.github.mangi.eta.ui.SwitchPref
@@ -315,6 +317,7 @@ private fun MindVolumesSection(assistantId: String) {
                     key = Prefs.Keys.AGENT_MIND_PULSE_ENABLED,
                     icon = Icons.Rounded.Psychology,
                 )
+                MindSourceSwitches(pulseEnabled = pulseEnabled)
                 Column(modifier = Modifier.padding(16.dp)) {
                     val budgetTiers = listOf(10_000, 20_000, 40_000, 80_000, 120_000)
                     OverlayDropdownPreference(
@@ -526,6 +529,161 @@ private fun MindVolumesSection(assistantId: String) {
             }
         }
     }
+}
+
+/**
+ * 阶段 2b/3 源级开关：全部默认关；首次开启先弹中文明示，确认后才写入
+ * 开关+确认标记；权限缺失时置灰说明，不主动索要权限。
+ */
+@Composable
+private fun MindSourceSwitches(pulseEnabled: Boolean) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs.localAgentPreferences() }
+    var calendarOn by remember {
+        mutableStateOf(Prefs.isEnabled(Prefs.Keys.AGENT_MIND_CALENDAR_SOURCE))
+    }
+    var notificationOn by remember {
+        mutableStateOf(Prefs.isEnabled(Prefs.Keys.AGENT_MIND_NOTIFICATION_SOURCE))
+    }
+    var deepOn by remember {
+        mutableStateOf(Prefs.isEnabled(Prefs.Keys.AGENT_MIND_DEEP_RESEARCH))
+    }
+    var proactiveOn by remember {
+        mutableStateOf(Prefs.isEnabled(Prefs.Keys.AGENT_MIND_PROACTIVE_PUSH))
+    }
+    var pendingConfirm by remember { mutableStateOf<String?>(null) }
+    var excludedDraft by remember {
+        mutableStateOf(
+            MindSourceCollector.encodeExcludedPackages(
+                Prefs.mindNotificationExcludedPackages(),
+            ),
+        )
+    }
+    val calendarGranted = remember {
+        context.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    val notificationGranted = remember {
+        AgentNotificationHistoryService.isEnabled(context)
+    }
+
+    fun setSource(switchKey: String, ackKey: String, value: Boolean) {
+        prefs?.edit()?.putBoolean(switchKey, value)
+            ?.apply { if (value) putBoolean(ackKey, true) }?.apply()
+    }
+
+    @Composable
+    fun sourceSwitch(
+        titleRes: Int,
+        summaryRes: Int,
+        confirmRes: Int,
+        switchKey: String,
+        ackKey: String,
+        checked: Boolean,
+        permissionGranted: Boolean,
+        permissionMissingRes: Int,
+        onChange: (Boolean) -> Unit,
+    ) {
+        SwitchPreference(
+            title = stringResource(titleRes),
+            summary = stringResource(
+                if (permissionGranted) summaryRes else permissionMissingRes,
+            ),
+            checked = checked,
+            enabled = pulseEnabled && permissionGranted,
+            onCheckedChange = { value ->
+                if (value && !Prefs.isEnabled(ackKey)) {
+                    pendingConfirm = switchKey
+                } else {
+                    setSource(switchKey, ackKey, value)
+                    onChange(value)
+                }
+            },
+        )
+        AdaptiveConfirmDialog(
+            show = pendingConfirm == switchKey,
+            title = stringResource(titleRes),
+            summary = stringResource(confirmRes),
+            confirmText = stringResource(R.string.mind_source_confirm_action),
+            onCancel = { pendingConfirm = null },
+            onDismissRequest = { pendingConfirm = null },
+            onConfirm = {
+                setSource(switchKey, ackKey, true)
+                onChange(true)
+                pendingConfirm = null
+            },
+        )
+    }
+
+    sourceSwitch(
+        R.string.mind_calendar_source_title,
+        R.string.mind_calendar_source_summary,
+        R.string.mind_calendar_source_confirm,
+        Prefs.Keys.AGENT_MIND_CALENDAR_SOURCE,
+        Prefs.Keys.AGENT_MIND_CALENDAR_SOURCE_ACK,
+        calendarOn,
+        calendarGranted,
+        R.string.mind_calendar_permission_missing,
+    ) { calendarOn = it }
+    sourceSwitch(
+        R.string.mind_notification_source_title,
+        R.string.mind_notification_source_summary,
+        R.string.mind_notification_source_confirm,
+        Prefs.Keys.AGENT_MIND_NOTIFICATION_SOURCE,
+        Prefs.Keys.AGENT_MIND_NOTIFICATION_SOURCE_ACK,
+        notificationOn,
+        notificationGranted,
+        R.string.mind_notification_permission_missing,
+    ) { notificationOn = it }
+    if (notificationOn) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            TextField(
+                value = excludedDraft,
+                onValueChange = { excludedDraft = it },
+                label = stringResource(R.string.mind_notification_excluded_title),
+                useLabelAsPlaceholder = true,
+                minLines = 3,
+                maxLines = 8,
+                textStyle = MiuixTheme.textStyles.body2.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(
+                text = stringResource(R.string.mind_notification_excluded_save),
+                onClick = {
+                    prefs?.edit()?.putString(
+                        Prefs.Keys.AGENT_MIND_NOTIFICATION_EXCLUDED,
+                        MindSourceCollector.encodeExcludedPackages(
+                            MindSourceCollector.parseExcludedPackages(excludedDraft),
+                        ),
+                    )?.apply()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+        }
+    }
+    sourceSwitch(
+        R.string.mind_deep_research_title,
+        R.string.mind_deep_research_summary,
+        R.string.mind_deep_research_confirm,
+        Prefs.Keys.AGENT_MIND_DEEP_RESEARCH,
+        Prefs.Keys.AGENT_MIND_DEEP_RESEARCH_ACK,
+        deepOn,
+        permissionGranted = true,
+        R.string.mind_deep_research_summary,
+    ) { deepOn = it }
+    sourceSwitch(
+        R.string.mind_proactive_title,
+        R.string.mind_proactive_summary,
+        R.string.mind_proactive_confirm,
+        Prefs.Keys.AGENT_MIND_PROACTIVE_PUSH,
+        Prefs.Keys.AGENT_MIND_PROACTIVE_PUSH_ACK,
+        proactiveOn,
+        permissionGranted = true,
+        R.string.mind_proactive_summary,
+    ) { proactiveOn = it }
 }
 
 @Composable
