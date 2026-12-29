@@ -117,6 +117,9 @@ import io.github.mangi.eta.agent.voice.VoiceEntryMode
 import io.github.mangi.eta.agent.voice.VoiceModeState
 import io.github.mangi.eta.agent.voice.VoiceModePhase
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.ComposerDirectiveParser
+import io.github.mangi.eta.agent.model.ComposerToken
+import io.github.mangi.eta.agent.model.ComposerTokenKind
 import io.github.mangi.eta.agent.skill.SkillCompatibilityChecker
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.data.model.GptSpeedMode
@@ -403,6 +406,34 @@ internal fun AgentChatInputBar(
                 }
             },
         )
+        // 技能/MCP 胶囊：草稿标记的可视化与一键移除，与斜杠/@面板共存，
+        // 不改输入状态机；提交时标记展开为结构化段落。
+        val composerTokens = ComposerDirectiveParser.tokens(draftText)
+        AnimatedVisibility(
+            visible = composerTokens.isNotEmpty(),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(100)) + shrinkVertically(tween(160)),
+        ) {
+            ComposerTokenStrip(
+                tokens = composerTokens,
+                skillNames = availableSkills.associate { it.id to it.name },
+                onRemove = { token ->
+                    val current = textFieldState.text.toString()
+                    val start = current.indexOf(token.raw, token.start.coerceAtMost(current.length))
+                        .takeIf { it >= 0 } ?: current.indexOf(token.raw)
+                    if (start >= 0) {
+                        var end = start + token.raw.length
+                        if (end < current.length && current[end] == ' ') end += 1
+                        textFieldState.edit {
+                            replace(start, end, "")
+                            selection = TextRange(start)
+                        }
+                    }
+                },
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+
         AnimatedVisibility(
             visible = pendingFileReferences.isNotEmpty(),
             enter = fadeIn(tween(160)),
@@ -1350,6 +1381,59 @@ internal fun discreteSliderIndexForTap(x: Float, width: Float, count: Int): Int 
     return (fraction * (count - 1)).roundToInt().coerceIn(0, count - 1)
 }
 
+
+/** 技能/MCP 胶囊条：展示草稿中的 /skill: 与 @mcp: 标记，可一键移除。 */
+@Composable
+internal fun ComposerTokenStrip(
+    tokens: List<ComposerToken>,
+    skillNames: Map<String, String>,
+    onRemove: (ComposerToken) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tokens.forEach { token ->
+            val label = when (token.kind) {
+                ComposerTokenKind.SKILL -> skillNames[token.label] ?: token.label
+                ComposerTokenKind.MCP -> token.label
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = if (token.kind == ComposerTokenKind.SKILL) "/$label" else "@$label",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .clickable { onRemove(token) }
+                        .semantics { contentDescription = "移除 $label" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(11.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * 横向跟随 Chip，竖向则避开整个输入面板；默认下拉定位只会避开 Chip 自身。

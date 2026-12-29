@@ -98,8 +98,61 @@ internal object DoubaoVoices {
         SpeechVoice("en_female_stokie_uranus_bigtts", "Stokie"),
     )
 
-    fun displayName(id: String): String =
-        catalog.firstOrNull { it.id == id }?.name ?: id
+    /** Official doubao-seed-tts-3.0 voices (移植自 Mangi-11/Eta 5b67d2d6 音色表)。 */
+    val v3Catalog: List<SpeechVoice> = listOf(
+        SpeechVoice("multi_female_tuanzi_v3_uranus_bigtts", "团子 3.0"),
+        SpeechVoice("multi_female_xiaohe_taiwan_v3_uranus_bigtts", "小何 3.0"),
+        SpeechVoice("multi_male_m191_v3_uranus_bigtts", "云舟 3.0"),
+        SpeechVoice("multi_male_taocheng_v3_uranus_bigtts", "小天 3.0"),
+        SpeechVoice("multi_female_wenroushunv_v3_uranus_bigtts", "温柔淑女 3.0"),
+        SpeechVoice("multi_female_wenrouxiaoya_v3_uranus_bigtts", "温柔小雅 3.0"),
+        SpeechVoice("multi_female_zhixingnv_v3_uranus_bigtts", "知性女声 3.0"),
+        SpeechVoice("multi_male_youyoujunzi_v3_uranus_bigtts", "悠悠君子 3.0"),
+        SpeechVoice("multi_male_yangguangqingnian_v3_uranus_bigtts", "阳光青年 3.0"),
+        SpeechVoice("multi_male_ruyayichen_v3_uranus_bigtts", "儒雅逸辰 3.0"),
+        SpeechVoice("multi_male_shenyeboke_v3_uranus_bigtts", "深夜播客 3.0"),
+        SpeechVoice("multi_female_dacey_v3_uranus_bigtts", "Dacey 3.0"),
+        SpeechVoice("multi_male_jamie_v3_uranus_bigtts", "Jamie 3.0"),
+    )
 
-    fun contains(id: String): Boolean = catalog.any { it.id == id }
+    val v3DefaultId: String get() = v3Catalog.first().id
+
+    // 早期版本曾内置但官方 3.0 音色表不存在的预置 ID，平滑迁移到有效 3.0 音色。
+    private val legacyInvalidV3 = mapOf(
+        "multi_female_vv_v3_uranus_bigtts" to "multi_female_tuanzi_v3_uranus_bigtts",
+        "multi_female_xiaohe_v3_uranus_bigtts" to "multi_female_xiaohe_taiwan_v3_uranus_bigtts",
+        "multi_male_alex_v3_uranus_bigtts" to "multi_male_jamie_v3_uranus_bigtts",
+    )
+
+    // 2.0 与 3.0 同名主力音色映射，切换世代时保持相近人设。
+    private val v2ToV3 = mapOf(
+        "zh_female_xiaohe_uranus_bigtts" to "multi_female_xiaohe_taiwan_v3_uranus_bigtts",
+        "zh_male_m191_uranus_bigtts" to "multi_male_m191_v3_uranus_bigtts",
+        "zh_male_taocheng_uranus_bigtts" to "multi_male_taocheng_v3_uranus_bigtts",
+        "zh_male_ruyayichen_uranus_bigtts" to "multi_male_ruyayichen_v3_uranus_bigtts",
+        "zh_male_shenyeboke_uranus_bigtts" to "multi_male_shenyeboke_v3_uranus_bigtts",
+        "zh_female_wenroushunv_uranus_bigtts" to "multi_female_wenroushunv_v3_uranus_bigtts",
+        "zh_female_wenrouxiaoya_uranus_bigtts" to "multi_female_wenrouxiaoya_v3_uranus_bigtts",
+        "zh_female_zhixingnv_uranus_bigtts" to "multi_female_zhixingnv_v3_uranus_bigtts",
+        "zh_male_youyoujunzi_uranus_bigtts" to "multi_male_youyoujunzi_v3_uranus_bigtts",
+        "zh_male_yangguangqingnian_uranus_bigtts" to "multi_male_yangguangqingnian_v3_uranus_bigtts",
+    )
+
+    /**
+     * 3.0 模型下归一化音色：有效 3.0 预置原样、无效旧预置迁移、2.0 预置映射到
+     * 相近 3.0（无映射回退默认 3.0）；自定义音色 ID 原样保留。
+     */
+    fun normalizeForV3(voice: String): String {
+        val trimmed = voice.trim()
+        if (v3Catalog.any { it.id == trimmed }) return trimmed
+        legacyInvalidV3[trimmed]?.let { return it }
+        v2ToV3[trimmed]?.let { return it }
+        if (catalog.any { it.id == trimmed }) return v3DefaultId
+        return trimmed.ifBlank { v3DefaultId }
+    }
+
+    fun displayName(id: String): String =
+        (catalog + v3Catalog).firstOrNull { it.id == id }?.name ?: id
+
+    fun contains(id: String): Boolean = catalog.any { it.id == id } || v3Catalog.any { it.id == id }
 }

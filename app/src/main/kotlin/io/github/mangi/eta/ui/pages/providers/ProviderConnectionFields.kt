@@ -35,7 +35,7 @@ internal fun GeminiConnectionFields(
         title = "Gemini 接入平台",
         items = listOf(DropdownItem(text = "Google AI Studio"), DropdownItem(text = "Google Cloud Vertex AI")),
         selectedIndex = if (vertex) 1 else 0,
-        summary = if (vertex) "Gemini 4 · streamGenerateContent" else "Gemini Interactions API",
+        summary = if (vertex) "Vertex AI · streamGenerateContent" else "Gemini Interactions API",
         onSelectedIndexChange = {
             onDraftChange(draft.withGeminiEndpointMode(if (it == 1) GeminiEndpointMode.VERTEX_AI else GeminiEndpointMode.AI_STUDIO))
         },
@@ -59,7 +59,7 @@ internal fun GeminiConnectionFields(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "官方 Gemini 4 接口需要 Project；按 Location 直连 global、us、eu 或区域端点。连接测试验证当前模型的 countTokens。模型使用内置预设或手动添加，网页搜索使用本地工具。",
+            text = "官方 Vertex AI 接口需要 Project；按 Location 直连 global、us、eu 或区域端点。连接测试验证当前模型的 countTokens。模型使用内置预设或手动添加，网页搜索使用本地工具。",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
@@ -83,7 +83,7 @@ private fun CouiGeminiConnectionFields(
         title = "Gemini 接入平台",
         items = listOf("Google AI Studio", "Google Cloud Vertex AI"),
         selectedIndex = if (vertex) 1 else 0,
-        summary = if (vertex) "Gemini 4 · streamGenerateContent" else "Gemini Interactions API",
+        summary = if (vertex) "Vertex AI · streamGenerateContent" else "Gemini Interactions API",
         onSelectedIndexChange = {
             onDraftChange(draft.withGeminiEndpointMode(if (it == 1) GeminiEndpointMode.VERTEX_AI else GeminiEndpointMode.AI_STUDIO))
         },
@@ -107,7 +107,7 @@ private fun CouiGeminiConnectionFields(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "官方 Gemini 4 接口需要 Project；按 Location 直连 global、us、eu 或区域端点。连接测试验证当前模型的 countTokens。模型使用内置预设或手动添加，网页搜索使用本地工具。",
+            text = "官方 Vertex AI 接口需要 Project；按 Location 直连 global、us、eu 或区域端点。连接测试验证当前模型的 countTokens。模型使用内置预设或手动添加，网页搜索使用本地工具。",
             style = MiuixTheme.textStyles.footnote2,
             color = CouiPageDefaults.themeColors().summary,
         )

@@ -11,6 +11,12 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 
 internal object OfficialModelCatalog {
+    private val vertexPresetModelIds = setOf(
+        "gemini-helium",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+    )
     private val modelsByCatalogId: Map<String, List<Model>> = mapOf(
         ProviderSourceTypes.OPENAI to listOf(
             officialModel(
@@ -58,6 +64,17 @@ internal object OfficialModelCatalog {
         ),
         ProviderSourceTypes.GEMINI to listOf(
             officialModel(
+                id = "builtin-gemini-helium",
+                modelId = "gemini-helium",
+                displayName = "Gemini Helium",
+                ownedBy = "google",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
                 id = "builtin-gemini-4-neon",
                 modelId = "gemini-4-neon",
                 displayName = "Gemini 4 Neon",
@@ -93,28 +110,6 @@ internal object OfficialModelCatalog {
                 id = "builtin-gemini-3-8-flash",
                 modelId = "gemini-3.8-flash",
                 displayName = "Gemini 3.8 Flash",
-                ownedBy = "google",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_048_576,
-            ),
-            officialModel(
-                id = "builtin-gemini-4-argon",
-                modelId = "gemini-4-argon",
-                displayName = "Gemini 4 Argon",
-                ownedBy = "google",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_048_576,
-            ),
-            officialModel(
-                id = "builtin-gemini-3-5-flash-lite",
-                modelId = "gemini-3.5-flash-lite",
-                displayName = "Gemini 3.5 Flash-Lite",
                 ownedBy = "google",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -321,11 +316,8 @@ internal object OfficialModelCatalog {
                     val location = ProviderUrls.vertexConfiguredLocation(provider.baseUrl, provider.vertexLocation)
                     val official = ProviderUrls.isOfficialVertexBaseUrl(provider.baseUrl)
                     models.filter { model ->
-                        GeminiModelCapabilities.isGemini4(model.modelId) && when {
-                            !official || location in setOf("global", "us", "eu") -> true
-                            location in setOf("europe-west2", "asia-southeast1") -> model.modelId == "gemini-4-argon"
-                            else -> false
-                        }
+                        model.modelId in vertexPresetModelIds &&
+                            (!official || location in setOf("global", "us", "eu"))
                     }
                 } else models
             }

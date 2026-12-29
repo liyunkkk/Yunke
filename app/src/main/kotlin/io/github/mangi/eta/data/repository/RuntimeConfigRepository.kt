@@ -234,8 +234,7 @@ internal object RuntimeConfigRepository {
         val inferOpenAiCatalog = sourceType == io.github.mangi.eta.data.model.ProviderSourceTypes.CUSTOM &&
             endpointMode == OpenAiEndpointMode.RESPONSES
         val reasoningCapabilities = if (provider is GeminiProviderSetting) {
-            if (provider.isVertexAi) GeminiModelCapabilities.resolveVertexReasoning(model)
-            else GeminiModelCapabilities.resolveReasoning(model)
+            GeminiModelCapabilities.resolveReasoning(model)
         } else ReasoningCapabilityResolver.resolve(
             sourceType = if (inferOpenAiCatalog) {
                 io.github.mangi.eta.data.model.ProviderSourceTypes.OPENAI

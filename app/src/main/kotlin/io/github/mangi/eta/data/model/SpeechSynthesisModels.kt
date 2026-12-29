@@ -36,7 +36,9 @@ internal object SpeechSynthesisModels {
     fun isSpeechOnlyProvider(provider: ProviderSetting): Boolean {
         if (isCompatibleSpeechProvider(provider)) return true
         if (provider.sourceType.equals(ProviderSourceTypes.DOUBAO_SPEECH, ignoreCase = true)) return true
-        return provider.baseUrl.trim().toHttpUrlOrNull()?.host.equals("openspeech.bytedance.com", ignoreCase = true)
+        val host = provider.baseUrl.trim().toHttpUrlOrNull()?.host
+        return host.equals("openspeech.bytedance.com", ignoreCase = true) ||
+            host.equals("voice.cn-beijing.volces.com", ignoreCase = true)
     }
 
     fun isDoubaoSpeechHost(baseUrl: String): Boolean =
@@ -52,6 +54,7 @@ internal object SpeechSynthesisModels {
             )
             provider.sourceType.equals(ProviderSourceTypes.DOUBAO_SPEECH, ignoreCase = true) ||
                 isDoubaoSpeechHost(provider.baseUrl) -> listOf(
+                catalogModel("doubao-seed-tts-3.0", "豆包语音合成 3.0"),
                 catalogModel("seed-tts-2.0", "豆包语音合成 2.0"),
                 catalogModel("seed-audio-1.0", "豆包音频生成 1.0"),
             )
@@ -90,7 +93,7 @@ internal object SpeechSynthesisModels {
         return extras.filter { it.modelId.lowercase() !in have } + models
     }
 
-    private val DOUBAO_CATALOG_IDS = setOf("seed-tts-2.0", "seed-audio-1.0")
+    private val DOUBAO_CATALOG_IDS = setOf("doubao-seed-tts-3.0", "seed-tts-3.0", "seed-tts-2.0", "seed-audio-1.0")
 
     private fun catalogModel(id: String, displayName: String): Model =
         Model(

@@ -45,7 +45,7 @@ class VertexProviderConfigurationTest {
     }
 
     @Test
-    fun runtimePreservesVertexRoutingAndUsesOnlyDocumentedReasoning() {
+    fun runtimePreservesVertexRoutingAndUsesDocumentedReasoning() {
         val config = RuntimeConfigRepository.buildRuntimeConfig(provider.copy(hostedWebSearchEnabled = true), model)
         assertEquals(ProviderTypes.GEMINI, config.providerType)
         assertEquals("", config.openAiEndpointMode)
@@ -53,7 +53,7 @@ class VertexProviderConfigurationTest {
         assertEquals("my-project", config.vertexProject)
         assertEquals("global", config.vertexLocation)
         assertFalse(config.usesHostedWebSearch)
-        assertEquals(GeminiModelCapabilities.resolveVertexReasoning(model), config.reasoningCapabilities)
+        assertEquals(GeminiModelCapabilities.resolveReasoning(model), config.reasoningCapabilities)
         assertEquals(ReasoningEffort.DEFAULT, config.reasoningEffort)
     }
 

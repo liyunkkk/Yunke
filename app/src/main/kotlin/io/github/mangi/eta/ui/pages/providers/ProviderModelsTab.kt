@@ -265,7 +265,7 @@ internal fun ProviderModelsTab(
                     if (provider is GeminiProviderSetting) {
                         ArrowPreference(
                             title = "补入 Gemini 内置预设",
-                            summary = if (isVertex) "仅列出当前地域支持的 Gemini 4 模型；保留已有同 ID 配置" else "使用内置 Gemini 模型目录",
+                            summary = if (isVertex) "仅列出当前地域支持的 Vertex AI 模型；保留已有同 ID 配置" else "使用内置 Gemini 模型目录",
                             enabled = !isFetching && !isMutatingModel,
                             onClick = {
                                 scope.launch {
@@ -993,7 +993,7 @@ private fun ModelEditDialog(
         if (!visionOverrideActive) visionEnabled = automaticVision
     }
     val vertexModelError = if (provider is GeminiProviderSetting && provider.isVertexAi &&
-        modelId.isNotBlank() && !GeminiModelCapabilities.isGemini4(modelId)) "Vertex AI 对话仅支持 Gemini 4 系列模型" else null
+        modelId.isNotBlank() && !GeminiModelCapabilities.isValidModelId(modelId)) "Vertex AI 模型 ID 无效，仅允许字母、数字、点、下划线和连字符" else null
     val contextError = contextWindowInputError(
         contextWindowOverrideText,
         context.getString(R.string.page_the_context_length_must_be_a_positive_integer_06ca7a),
@@ -1030,8 +1030,7 @@ private fun ModelEditDialog(
         reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
             (model.effectiveReasoningCapabilities ?: suggestedReasoning).copy(
                 supportedEfforts = if (provider is GeminiProviderSetting) {
-                    if (provider.isVertexAi) GeminiModelCapabilities.requestReasoningCapabilities(modelId).supportedEfforts
-                    else GeminiModelCapabilities.configurableEfforts
+                    GeminiModelCapabilities.configurableEfforts
                 } else allReasoningEffortTiers,
                 defaultEffort = model.effectiveReasoningCapabilities
                     ?.defaultEffort

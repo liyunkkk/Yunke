@@ -113,10 +113,9 @@ internal object VertexGenerateContentRequest {
             effort == ReasoningEffort.OFF &&
                 (config.reasoningCapabilities?.canDisable == true || allowedEfforts.isEmpty()) -> generation.remove("thinkingConfig")
             else -> {
-                // A stale or custom capability list cannot expand a known model's supported levels.
-                require((allowedEfforts.isEmpty() || effort in allowedEfforts) &&
-                    (modelCapabilities == null || effort in modelCapabilities.supportedEfforts)) {
-                    "当前 Vertex AI 模型不支持所选思考档位，请使用 Default 或模型支持的档位。"
+                // 协议级档位校验：不再按模型代际白名单拦截，未来新命名模型不被阻塞。
+                require(effort in GeminiModelCapabilities.configurableEfforts) {
+                    "Vertex AI 协议不支持所选思考档位，请使用 Default 或协议支持的档位。"
                 }
                 generation.put("thinkingConfig", JSONObject()
                     .put("includeThoughts", true)

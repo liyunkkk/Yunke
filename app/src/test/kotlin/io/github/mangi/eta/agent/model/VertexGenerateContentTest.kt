@@ -65,7 +65,7 @@ class VertexGenerateContentTest {
             ProviderUrls.vertexCountTokensUrl(scoped, "gemini-4-neon", "different-project", "eu")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            ProviderUrls.vertexCountTokensUrl(scoped, "gemini-2.5-flash")
+            ProviderUrls.vertexCountTokensUrl(scoped, "../gemini-helium")
         }
         assertThrows(IllegalArgumentException::class.java) {
             ProviderUrls.vertexCountTokensUrl("http://proxy.example.com/v1beta1", "gemini-4-neon")
@@ -73,16 +73,30 @@ class VertexGenerateContentTest {
     }
 
     @Test
-    fun vertexPresetsOfferOnlyGemini4InTheConfiguredLocation() {
+    fun vertexPresetsOfferOnlyVertexModelsInTheConfiguredLocation() {
         val provider = GeminiProviderSetting(
             id = "vertex", name = "Vertex AI", baseUrl = GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL,
             endpointMode = GeminiEndpointMode.VERTEX_AI, vertexProject = "my-proj",
         )
-        assertEquals(setOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"),
+        assertEquals(setOf("gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"),
             OfficialModelCatalog.modelsForProvider(provider).map { it.modelId }.toSet())
-        assertEquals(listOf("gemini-4-argon"),
-            OfficialModelCatalog.modelsForProvider(provider.copy(vertexLocation = "europe-west2")).map { it.modelId })
+        assertTrue(OfficialModelCatalog.modelsForProvider(provider.copy(vertexLocation = "europe-west2")).isEmpty())
         assertTrue(OfficialModelCatalog.modelsForProvider(provider.copy(vertexLocation = "us-central1")).isEmpty())
+    }
+
+    @Test
+    fun heliumHasFiveEffortsHostedSearchAndNoGenerationWhitelist() {
+        val caps = requireNotNull(GeminiModelCapabilities.reasoningCapabilities("gemini-helium"))
+        assertEquals(
+            listOf(ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH, ReasoningEffort.XHIGH),
+            caps.supportedEfforts,
+        )
+        assertTrue(GeminiModelCapabilities.supportsHostedSearch("models/gemini-helium"))
+        assertTrue(GeminiModelCapabilities.isValidModelId("gemini-helium"))
+        assertTrue(GeminiModelCapabilities.isValidModelId("gemini-future-9"))
+        assertFalse(GeminiModelCapabilities.isValidModelId("../gemini-helium"))
+        assertFalse(GeminiModelCapabilities.isValidModelId("gemini helium"))
     }
 
     @Test

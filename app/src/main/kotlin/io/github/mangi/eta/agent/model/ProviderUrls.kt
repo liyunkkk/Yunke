@@ -127,7 +127,7 @@ internal object ProviderUrls {
             require(scoped != null || url.encodedPath in setOf("/", "/v1", "/v1beta1")) {
                 "Vertex AI 官方地址应填写 API 根地址或项目与地域路径。"
             }
-            require(projectId.isNotEmpty() || scoped != null) { "Gemini 4 需要标准 Vertex AI 项目，请填写 Project ID 或项目编号。" }
+            require(projectId.isNotEmpty() || scoped != null) { "Vertex AI 官方地址需要标准项目，请填写 Project ID 或项目编号。" }
             require(scoped == null || projectId.isEmpty() ||
                 (projectId == scoped.groupValues[1] && region == scoped.groupValues[2])) {
                 "Vertex AI 接口地址中的项目和地域必须与配置一致。"
@@ -146,7 +146,7 @@ internal object ProviderUrls {
 
     private fun vertexChatModelBaseUrl(baseUrl: String, model: String, project: String, location: String): String {
         validateVertexChatEndpoint(baseUrl, project, location)
-        require(GeminiModelCapabilities.isGemini4(model)) { "Vertex AI 对话仅支持 Gemini 4 系列模型。" }
+        require(GeminiModelCapabilities.isValidModelId(model)) { "Vertex AI 模型 ID 无效，仅允许字母、数字、点、下划线和连字符。" }
         val apiBase = if (isOfficialVertexBaseUrl(baseUrl) &&
             normalizeBaseUrl(baseUrl).toHttpUrlOrNull()?.encodedPath == "/"
         ) {
