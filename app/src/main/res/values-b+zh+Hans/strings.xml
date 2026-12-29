@@ -209,6 +209,7 @@
   <string name="settings_export_logs_empty">没有可导出的日志，请先开启记录</string>
   <string name="settings_export_logs_failed">导出日志失败</string>
   <string name="settings_export_logs_open_failed">无法打开所选文件</string>
+  <string name="chat_sources_open_failed">无法打开该链接</string>
   <string name="settings_clear_logs">清除日志</string>
   <string name="settings_clear_logs_summary">删除本地已保存的诊断日志</string>
   <string name="settings_clear_logs_done">日志已清除</string>

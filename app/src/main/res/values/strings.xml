@@ -180,6 +180,7 @@
   <string name="settings_export_logs_empty">No logs to export. Turn on recording first.</string>
   <string name="settings_export_logs_failed">Could not export logs</string>
   <string name="settings_export_logs_open_failed">Unable to open the selected file</string>
+  <string name="chat_sources_open_failed">Unable to open link</string>
   <string name="settings_clear_logs">Clear logs</string>
   <string name="settings_clear_logs_summary">Delete locally saved diagnostic logs</string>
   <string name="settings_clear_logs_done">Logs cleared</string>

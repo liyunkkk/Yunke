@@ -209,6 +209,7 @@
   <string name="settings_export_logs_empty">沒有可匯出的日誌，請先開啟記錄</string>
   <string name="settings_export_logs_failed">匯出日誌失敗</string>
   <string name="settings_export_logs_open_failed">無法開啟所選檔案</string>
+  <string name="chat_sources_open_failed">無法開啟該連結</string>
   <string name="settings_clear_logs">清除日誌</string>
   <string name="settings_clear_logs_summary">刪除本機已儲存的診斷日誌</string>
   <string name="settings_clear_logs_done">日誌已清除</string>

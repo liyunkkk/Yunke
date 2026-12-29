@@ -358,16 +358,8 @@ private fun ProviderConfigTab(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if (provider is AnthropicProviderSetting) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        TextField(
-                            value = draft.anthropicVersion,
-                            onValueChange = { onDraftChange(draft.copy(anthropicVersion = it)) },
-                            label = "anthropic-version",
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    // d636264e：anthropic-version 输入框已隐藏。draft/存储中的既有值仍作
+                    // 底层默认（新装为 2023-06-01），需要特殊版本时用自定义请求头覆盖。
                 }
                 val speechOnly = SpeechSynthesisModels.isSpeechOnlyProvider(provider)
                 if (provider !is AnthropicProviderSetting && provider !is GeminiProviderSetting && !speechOnly) {

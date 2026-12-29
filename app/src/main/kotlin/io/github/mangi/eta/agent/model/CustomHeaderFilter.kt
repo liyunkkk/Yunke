@@ -26,8 +26,9 @@ internal object CustomHeaderFilter {
         "authorization",
         "x-api-key",
         "x-goog-api-key",
-        "x-goog-user-project",
-        "anthropic-version"
+        "x-goog-user-project"
+        // anthropic-version 不再禁止：连接表单已隐藏该项（移植自 Mangi d636264e），
+        // 需要特殊版本时由自定义请求头覆盖底层默认值（mergeInto 用 set 覆盖同名头）。
     )
 
     /**

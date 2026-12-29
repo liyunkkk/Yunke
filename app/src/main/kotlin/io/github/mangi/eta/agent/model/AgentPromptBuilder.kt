@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.skill.SkillContext
@@ -45,6 +46,7 @@ internal object AgentPromptBuilder {
         scheduledTaskTools: Boolean = false,
         extraSystemContext: String = "",
         appFunctionsAvailable: Boolean = false,
+        deviceProfile: AgentDeviceProfile? = null,
     ): JSONArray {
         val messages = buildSystemMessages(
             config, skillContext, memoryContext, rootAvailable, delegationAvailable, shellTools,
@@ -52,6 +54,7 @@ internal object AgentPromptBuilder {
             scheduledTaskTools = scheduledTaskTools,
             extraSystemContext = extraSystemContext,
             appFunctionsAvailable = appFunctionsAvailable,
+            deviceProfile = deviceProfile,
         )
         history.forEach { item ->
             runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()
@@ -72,7 +75,11 @@ internal object AgentPromptBuilder {
         scheduledTaskTools: Boolean = false,
         extraSystemContext: String = "",
         appFunctionsAvailable: Boolean = false,
+        deviceProfile: AgentDeviceProfile? = null,
     ): JSONArray {
+        // ee1cffec 子件：恒定设备画像（机型/Android/SoC）进系统提示，进程内不变、不击穿 KV Cache；
+        // 不带 ee1 的脱敏移除与提示词重写。单测环境 Build 字段为空时 summary 为空、不注入。
+        val deviceSummary = (deviceProfile ?: AgentDeviceProfile.current()).formatSummary()
         // Only point at the detection section when this round actually carries one.
         val environmentRule = if (shellTools != null) {
             "environment 按下方本机命令检测选择"
@@ -96,6 +103,7 @@ internal object AgentPromptBuilder {
                         "不能声称已经看见图片，需要分析图片时应要求切换视觉模型。\n"
                 } else "") +
                     "用户询问你的身份时，以系统提示中的助手人格为准。\n" +
+                    (if (deviceSummary.isNotBlank()) "当前设备：$deviceSummary。\n" else "") +
                     "如果用户消息中出现 @mcp:<服务器名> 或 @mcp:<服务器名>/<工具名> 标记，把它当作用户明确指定的远程 MCP 服务器/工具，优先调用该服务器提供的对应工具（工具描述会注明所属服务器）处理本轮任务；标记本身不是要执行的内容。\n" +
                     "你可以回答日常问题，也可以操作当前 Android 手机。不需要设备上下文的问答直接回答。" +
                     "涉及当前时间、相对时间或所在位置时先调用 get_current_context。" +

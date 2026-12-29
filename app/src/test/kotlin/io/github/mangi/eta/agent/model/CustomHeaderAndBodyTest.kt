@@ -25,6 +25,13 @@ class CustomHeaderAndBodyTest {
         assertEquals(listOf(CustomHeader("x-extra", "ok")), sanitized)
         assertTrue(CustomHeaderFilter.isForbidden("authorization"))
         assertFalse(CustomHeaderFilter.isForbidden("x-extra"))
+        // d636264e：anthropic-version 改由自定义请求头按需覆盖底层默认值。
+        assertFalse(CustomHeaderFilter.isForbidden("anthropic-version"))
+        val merged = okhttp3.Headers.Builder()
+            .add("anthropic-version", "2023-06-01")
+            .also { CustomHeaderFilter.mergeInto(it, listOf(CustomHeader("anthropic-version", "2026-10-21"))) }
+            .build()
+        assertEquals(listOf("2026-10-21"), merged.values("anthropic-version"))
     }
 
     @Test

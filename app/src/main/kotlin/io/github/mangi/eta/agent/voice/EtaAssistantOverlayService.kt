@@ -31,6 +31,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -132,6 +134,18 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         Thread(runnable, "EtaAssistantRuntimeCancel")
     }
     private val runtimeClient = AgentRuntimeClient(this, AndroidAgentLogger)
+    // 12441a82：浮窗是 Service Context，默认 UriHandler 启动 Activity 不带
+    // FLAG_ACTIVITY_NEW_TASK 会崩溃；覆写为仅放行 http/https 并跳转后收起浮窗。
+    private val overlayUriHandler = AssistantOverlayUriHandler(
+        startActivity = ::startActivity,
+        onOpened = ::dismissAndStop,
+        onFailed = { throwable ->
+            AndroidAgentLogger.warnThrottled("eta_assistant_overlay_open_uri_failed") {
+                "Eta assistant overlay openUri failed: type=${throwable.javaClass.simpleName}"
+            }
+            Toast.makeText(this, getString(R.string.chat_sources_open_failed), Toast.LENGTH_SHORT).show()
+        },
+    )
     private val runMessageProjector = AgentRunMessageProjector()
     private var conversationHistory = emptyList<AgentModelClient.ConversationMessage>()
     private var currentConversationId: String? = null
@@ -425,6 +439,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 CompositionLocalProvider(
                     LocalConversationSubAgentEditor provides panelSubAgentEditor,
                     LocalSquircleEnabled provides false,
+                    LocalUriHandler provides overlayUriHandler,
                 ) {
                     val activeAssistantId by AssistantRepository.activeId.collectAsState()
                     EtaVoicePanel(
@@ -2142,3 +2157,32 @@ private data class EtaScreenContextAttachment(
     val image: AgentModelClient.ModelImage,
     val previewDataUrl: String,
 )
+
+/** 仅允许浮窗内的外部网页链接跳转，并显式附加 `FLAG_ACTIVITY_NEW_TASK` 适配 Service Context（12441a82）。 */
+internal fun buildOverlayWebUriIntent(rawUri: String): Intent? {
+    val normalized = rawUri.trim()
+    if (normalized.isEmpty()) return null
+    val uri = runCatching { Uri.parse(normalized) }.getOrNull() ?: return null
+    val scheme = uri.scheme.orEmpty()
+    if (!scheme.equals("https", ignoreCase = true) && !scheme.equals("http", ignoreCase = true)) {
+        return null
+    }
+    if (uri.host.isNullOrBlank()) return null
+    return Intent(Intent.ACTION_VIEW, uri).apply {
+        addCategory(Intent.CATEGORY_BROWSABLE)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
+internal class AssistantOverlayUriHandler(
+    private val startActivity: (Intent) -> Unit,
+    private val onOpened: () -> Unit,
+    private val onFailed: (Throwable) -> Unit = {},
+) : UriHandler {
+    override fun openUri(uri: String) {
+        val intent = buildOverlayWebUriIntent(uri) ?: return
+        runCatching { startActivity(intent) }
+            .onSuccess { onOpened() }
+            .onFailure(onFailed)
+    }
+}

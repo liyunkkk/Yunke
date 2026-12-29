@@ -33,6 +33,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -121,7 +123,13 @@ private fun MarkdownBlockColumn(
                 } else {
                     markdownBlockGap(previous, block, scope.style.tone)
                 }
-                if (gap.value > 0f) Spacer(Modifier.height(with(density) { gap.toDp() }))
+                if (gap.value > 0f) {
+                    Spacer(
+                        Modifier
+                            .collapseUntilRevealStarted(scope.reveal, block.firstRevealKey())
+                            .height(with(density) { gap.toDp() }),
+                    )
+                }
                 // Preserve a separate recording for decorations/compound blocks too. Nested
                 // columns and list items have their own boundaries, so a long list/quote is
                 // not flattened back into a single recording when its tail changes.
@@ -130,6 +138,55 @@ private fun MarkdownBlockColumn(
                     MarkdownBlockView(block, scope)
                 }
             }
+        }
+    }
+}
+
+/**
+ * 块内第一个参与逐字显现的 key（移植自 Mangi 47a43243，适配 YuNke 块模型：
+ * 无 MarkdownMath，代码块本身是文本块）。
+ */
+private fun MarkdownBlock.firstRevealKey(): RevealBlockKey? = when (this) {
+    is MarkdownTextBlock -> if (text.isNotEmpty()) revealKey else null
+    is MarkdownList -> items.firstNotNullOfOrNull { item ->
+        item.markerRevealKey ?: item.blocks.firstNotNullOfOrNull(MarkdownBlock::firstRevealKey)
+    }
+    is MarkdownQuote -> blocks.firstNotNullOfOrNull(MarkdownBlock::firstRevealKey)
+    is MarkdownAlert -> blocks.firstNotNullOfOrNull(MarkdownBlock::firstRevealKey)
+    is MarkdownTable -> header.firstNotNullOfOrNull { if (it.text.isNotEmpty()) it.revealKey else null }
+        ?: rows.firstNotNullOfOrNull { row ->
+            row.firstNotNullOfOrNull { if (it.text.isNotEmpty()) it.revealKey else null }
+        }
+    is MarkdownRule -> null
+}
+
+/**
+ * 逐字显现推进到当前块之前，仍保持子测量（确保内部 Text 的 `onTextLayout` 注册到
+ * [SmoothTextRevealCoordinator]），但将布局高度折合为 0 且不绘制，防止未显现的段间距、
+ * 列表圆点或容器边框在流式末尾撑出大块空白（47a43243）。
+ *
+ * 通过按块 `derivedStateOf` 将 `started` 集合变更收敛为单块布尔跃迁，保证每新开一块只唤醒
+ * 该块自身布局（O(1)），不触发前面已显现块或后续未显现块的重复测量。
+ */
+@Composable
+private fun Modifier.collapseUntilRevealStarted(
+    reveal: SmoothTextRevealCoordinator?,
+    revealKey: RevealBlockKey?,
+    hideWhenKeyNull: Boolean = false,
+): Modifier {
+    if (reveal == null) return this
+    if (revealKey == null && !hideWhenKeyNull) return this
+    val startedState = remember(reveal, revealKey) {
+        derivedStateOf { revealKey != null && revealKey in reveal.started.value }
+    }
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        if (startedState.value) {
+            layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
+        } else {
+            layout(placeable.width, 0) {}
         }
     }
 }
@@ -237,6 +294,7 @@ private fun MarkdownCodeBlock(block: MarkdownCode, scope: MarkdownRenderScope) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .collapseUntilRevealStarted(scope.reveal, block.firstRevealKey(), hideWhenKeyNull = true)
             .squircleSurface(color = style.codeBackground, cornerRadius = 12.dp),
     ) {
         Row(
@@ -318,6 +376,7 @@ private fun MarkdownQuoteBlock(block: MarkdownQuote, scope: MarkdownRenderScope)
         scope = mutedScope,
         compact = false,
         modifier = Modifier
+            .collapseUntilRevealStarted(scope.reveal, block.firstRevealKey(), hideWhenKeyNull = true)
             .fillMaxWidth()
             .drawBehind {
                 val width = 3.dp.toPx()
@@ -339,6 +398,7 @@ private fun MarkdownAlertBlock(block: MarkdownAlert, scope: MarkdownRenderScope)
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .collapseUntilRevealStarted(scope.reveal, block.firstRevealKey(), hideWhenKeyNull = true)
             .squircleSurface(color = accent.copy(alpha = 0.08f), cornerRadius = 12.dp)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
@@ -412,8 +472,23 @@ private fun MarkdownListBlock(block: MarkdownList, scope: MarkdownRenderScope) {
     Column(Modifier.fillMaxWidth()) {
         block.items.forEachIndexed { index, item ->
             key(item.offset) {
-                if (index > 0) Spacer(Modifier.height(itemGap))
-                MarkdownListItemRow(item, block.ordered, !block.loose, depth, markerWidth, scope)
+                val itemRevealKey = item.markerRevealKey
+                    ?: item.blocks.firstNotNullOfOrNull(MarkdownBlock::firstRevealKey)
+                if (index > 0) {
+                    Spacer(
+                        Modifier
+                            .collapseUntilRevealStarted(scope.reveal, itemRevealKey, hideWhenKeyNull = true)
+                            .height(itemGap),
+                    )
+                }
+                MarkdownListItemRow(
+                    item, block.ordered, !block.loose, depth, markerWidth, scope,
+                    modifier = Modifier.collapseUntilRevealStarted(
+                        reveal = scope.reveal,
+                        revealKey = itemRevealKey,
+                        hideWhenKeyNull = true,
+                    ),
+                )
             }
         }
     }
@@ -427,8 +502,9 @@ private fun MarkdownListItemRow(
     depth: Int,
     markerWidth: Dp,
     scope: MarkdownRenderScope,
+    modifier: Modifier = Modifier,
 ) {
-    Row(Modifier.fillMaxWidth().markdownBlockDrawLayer(scope.style.tone == MarkdownTone.Answer)) {
+    Row(modifier.fillMaxWidth().markdownBlockDrawLayer(scope.style.tone == MarkdownTone.Answer)) {
         ListMarker(item = item, ordered = ordered, depth = depth, width = markerWidth, scope = scope)
         CompositionLocalProvider(LocalListDepth provides depth + 1) {
             MarkdownBlockColumn(
@@ -522,7 +598,11 @@ private fun MarkdownTableBlock(block: MarkdownTable, scope: MarkdownRenderScope)
     val columns = block.header.size
     val rows = remember(block) { listOf(block.header) + block.rows }
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .collapseUntilRevealStarted(scope.reveal, block.firstRevealKey(), hideWhenKeyNull = true),
+    ) {
         val availableWidth = constraints.maxWidth
         Box(
             modifier = Modifier
