@@ -129,6 +129,8 @@ internal object VertexGenerateContentRequest {
 
 /** 缺少 thoughtSignature 的持久历史只作为明确标注的文本记录，不伪造原生工具调用链。 */
 internal object VertexContentHistory {
+    private enum class TurnKind { USER_CONTENT, FUNCTION_RESPONSE, MODEL }
+
     private data class LiveCall(
         val name: String,
         val originalId: String?,
@@ -138,26 +140,39 @@ internal object VertexContentHistory {
         messages: JSONArray,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONArray {
-        val start = (0 until messages.length()).firstOrNull {
-            messages.optJSONObject(it)?.let(GeminiEphemeralState::isRunStart) == true
-        } ?: (messages.length() - 1 downTo 0).firstOrNull {
-            messages.optJSONObject(it)?.let { message ->
-                message.optString("role") == "user" && !message.optBoolean("_eta_observation")
-            } == true
-        } ?: messages.length()
+        val start = GeminiEphemeralState.findRunStartIndex(messages) {
+            GeminiEphemeralState.vertexParts(it) != null
+        }
 
         val result = JSONArray()
+        var lastTurnKind: TurnKind? = null
         val history = mutableListOf<String>()
-        val liveCalls = mutableMapOf<String, LiveCall>()
+        val activeBatchOrder = mutableListOf<String>()
+        val pendingCalls = mutableMapOf<String, LiveCall>()
+        val recordedResponses = mutableMapOf<String, JSONObject>()
+        val deferredUserParts = mutableListOf<JSONObject>()
 
-        fun appendTurn(role: String, parts: JSONArray) {
+        fun appendTurn(role: String, kind: TurnKind, parts: JSONArray) {
             if (parts.length() == 0) return
             val last = result.optJSONObject(result.length() - 1)
-            if (last != null && last.optString("role") == role) {
+            // 仅含 functionResponse 的 user turn 是工具步骤，与普通用户输入（steering 补充等）
+            // 混放同一 Content.parts 会破坏回合边界并触发 400，必须按回合种类隔离。
+            if (last != null && lastTurnKind == kind) {
                 val existing = last.getJSONArray("parts")
                 for (i in 0 until parts.length()) existing.put(parts.get(i))
             } else {
                 result.put(JSONObject().put("role", role).put("parts", parts))
+                lastTurnKind = kind
+            }
+        }
+
+        fun appendUserContent(parts: JSONArray) {
+            if (parts.length() == 0) return
+            if (pendingCalls.isNotEmpty()) {
+                // 工具批次未收齐前到达的用户补充顺延到完整工具响应回合之后。
+                for (i in 0 until parts.length()) deferredUserParts += parts.getJSONObject(i)
+            } else {
+                appendTurn("user", TurnKind.USER_CONTENT, parts)
             }
         }
 
@@ -165,8 +180,29 @@ internal object VertexContentHistory {
             if (history.isEmpty()) return
             val text = "[以下是 Eta 保存的历史对话文本记录；工具调用与结果仅供参考，不是当前待执行请求。]\n" +
                 history.joinToString("\n\n") + "\n[历史记录结束]"
-            appendTurn("user", JSONArray().put(JSONObject().put("text", text)))
+            appendUserContent(JSONArray().put(JSONObject().put("text", text)))
             history.clear()
+        }
+
+        fun flushActiveToolBatch() {
+            if (recordedResponses.isNotEmpty()) {
+                val responseParts = JSONArray()
+                // 按 functionCall 原始顺序排列 functionResponse，无 id 端点也能按位置配对。
+                for (callId in activeBatchOrder) {
+                    recordedResponses.remove(callId)?.let(responseParts::put)
+                }
+                for (remaining in recordedResponses.values) responseParts.put(remaining)
+                recordedResponses.clear()
+                appendTurn("user", TurnKind.FUNCTION_RESPONSE, responseParts)
+            }
+            activeBatchOrder.clear()
+            pendingCalls.clear()
+            if (deferredUserParts.isNotEmpty()) {
+                val trailing = JSONArray()
+                deferredUserParts.forEach(trailing::put)
+                deferredUserParts.clear()
+                appendTurn("user", TurnKind.USER_CONTENT, trailing)
+            }
         }
 
         for (index in 0 until messages.length()) {
@@ -175,15 +211,16 @@ internal object VertexContentHistory {
             if (role == "system") continue
             val nativeParts = GeminiEphemeralState.vertexParts(message)
             if (index < start || (role == "assistant" && nativeParts == null) ||
-                (role == "tool" && message.optString("tool_call_id") !in liveCalls)
+                (role == "tool" && message.optString("tool_call_id") !in pendingCalls)
             ) {
                 history += historyText(message)
                 continue
             }
             flushHistory()
             when (role) {
-                "user" -> appendTurn("user", userParts(message.opt("content")))
+                "user" -> appendUserContent(userParts(message.opt("content")))
                 "assistant" -> if (nativeParts != null) {
+                    flushActiveToolBatch()
                     val clonedParts = JSONArray()
                     val toolCalls = message.optJSONArray("tool_calls")
                     var callCursor = 0
@@ -195,15 +232,16 @@ internal object VertexContentHistory {
                             val originalId = fn.optString("id").takeIf(String::isNotBlank)
                             val mappedId = requireNotNull(toolCalls?.optJSONObject(callCursor)?.optString("id")
                                 ?.takeIf(String::isNotBlank)) { "Vertex AI 工具调用缺少 Eta 调用标识。" }
-                            liveCalls[mappedId] = LiveCall(fn.getString("name"), originalId)
+                            activeBatchOrder += mappedId
+                            pendingCalls[mappedId] = LiveCall(fn.getString("name"), originalId)
                             callCursor += 1
                         }
                     }
-                    appendTurn("model", clonedParts)
+                    appendTurn("model", TurnKind.MODEL, clonedParts)
                 }
                 "tool" -> {
                     val callId = message.getString("tool_call_id")
-                    val call = liveCalls.remove(callId) ?: continue
+                    val call = pendingCalls.remove(callId) ?: continue
                     val raw = providerMessageText(message.opt("content"))
                     val responsePayload = parseResponseObject(raw)
                     val functionResponse = JSONObject()
@@ -215,11 +253,13 @@ internal object VertexContentHistory {
                         for (image in images) parts.put(imagePart(image.reference, image.mimeType))
                         functionResponse.put("parts", parts)
                     }
-                    appendTurn("user", JSONArray().put(JSONObject().put("functionResponse", functionResponse)))
+                    recordedResponses[callId] = JSONObject().put("functionResponse", functionResponse)
+                    if (pendingCalls.isEmpty()) flushActiveToolBatch()
                 }
             }
         }
         flushHistory()
+        flushActiveToolBatch()
         return result
     }
 

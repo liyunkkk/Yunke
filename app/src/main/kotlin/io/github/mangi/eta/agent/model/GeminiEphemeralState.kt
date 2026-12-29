@@ -20,6 +20,35 @@ internal object GeminiEphemeralState {
 
     fun isRunStart(message: JSONObject): Boolean = message.optBoolean(RUN_START_KEY, false)
 
+    /**
+     * 当轮原生回放的起点。无显式 run-start（如压缩后）但尾部已有当轮原生回放助手时，
+     * 起点锚定在它之前的用户消息，避免 steering 补充把活跃工具链误降级为纯文本历史。
+     */
+    fun findRunStartIndex(messages: JSONArray, hasNativeReplay: (JSONObject) -> Boolean): Int {
+        (0 until messages.length()).firstOrNull {
+            messages.optJSONObject(it)?.let(::isRunStart) == true
+        }?.let { return it }
+        fun messageAt(index: Int) = messages.optJSONObject(index)
+        fun isAssistant(index: Int) = messageAt(index)?.optString("role") == "assistant"
+        fun isLiveUser(index: Int) = messageAt(index)?.let {
+            it.optString("role") == "user" && !it.optBoolean("_eta_observation")
+        } == true
+        val lastHistoryAssistant = (messages.length() - 1 downTo 0).firstOrNull {
+            isAssistant(it) && messageAt(it)?.let(hasNativeReplay) != true
+        } ?: -1
+        val searchFrom = lastHistoryAssistant + 1
+        val firstNativeAssistant = (searchFrom until messages.length()).firstOrNull {
+            isAssistant(it) && messageAt(it)?.let(hasNativeReplay) == true
+        }
+        if (firstNativeAssistant != null) {
+            for (index in firstNativeAssistant - 1 downTo searchFrom) {
+                if (isLiveUser(index)) return index
+            }
+            if (lastHistoryAssistant >= 0) return firstNativeAssistant
+        }
+        return (messages.length() - 1 downTo 0).firstOrNull(::isLiveUser) ?: messages.length()
+    }
+
     fun attachSteps(message: JSONObject, steps: JSONArray) {
         message.put(STEPS_KEY, JSONArray(steps.toString()))
     }

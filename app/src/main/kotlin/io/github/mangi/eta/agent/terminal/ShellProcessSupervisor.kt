@@ -391,12 +391,17 @@ internal class ShellProcessSupervisor(
             eta_busybox=${'$'}2
             eta_mode=${'$'}3
             eta_payload=${'$'}4
+            eta_fail_mount() {
+              printf 'ETA_LINUX_MOUNT_FAILED:%s\n' "${'$'}1" >&2
+              exit 125
+            }
             eta_mount_required() {
               eta_source=${'$'}1
               eta_target=${'$'}2
               eta_options=${'$'}3
-              "${'$'}eta_busybox" mkdir -p "${'$'}eta_target" || exit 125
-              "${'$'}eta_busybox" mount -o "${'$'}eta_options" "${'$'}eta_source" "${'$'}eta_target" || exit 125
+              eta_stage=${'$'}{4:-mount}
+              "${'$'}eta_busybox" mkdir -p "${'$'}eta_target" || eta_fail_mount "${'$'}{eta_stage}_mkdir"
+              "${'$'}eta_busybox" mount -o "${'$'}eta_options" "${'$'}eta_source" "${'$'}eta_target" || eta_fail_mount "${'$'}{eta_stage}_mount"
             }
             eta_mount_optional() {
               eta_source=${'$'}1
@@ -405,16 +410,23 @@ internal class ShellProcessSupervisor(
               "${'$'}eta_busybox" mkdir -p "${'$'}eta_target" 2>/dev/null || return 0
               "${'$'}eta_busybox" mount -o "${'$'}eta_options" "${'$'}eta_source" "${'$'}eta_target" 2>/dev/null || true
             }
-            "${'$'}eta_busybox" mount -t proc proc "${'$'}eta_rootfs/proc" || exit 125
-            eta_mount_required /dev "${'$'}eta_rootfs/dev" rbind
+            "${'$'}eta_busybox" mkdir -p "${'$'}eta_rootfs/proc" || eta_fail_mount proc_mkdir
+            "${'$'}eta_busybox" mount -t proc proc "${'$'}eta_rootfs/proc" || eta_fail_mount proc_mount
+            "${'$'}eta_busybox" mkdir -p "${'$'}eta_rootfs/dev" || eta_fail_mount dev_mkdir
+            if ! "${'$'}eta_busybox" mount -o rbind /dev "${'$'}eta_rootfs/dev"; then
+              "${'$'}eta_busybox" mount -o bind /dev "${'$'}eta_rootfs/dev" || eta_fail_mount dev_mount
+              if [ -d /dev/pts ]; then
+                eta_mount_optional /dev/pts "${'$'}eta_rootfs/dev/pts" bind
+              fi
+            fi
             eta_mount_optional /sys "${'$'}eta_rootfs/sys" rbind
             if [ -d /storage/emulated/0 ]; then
               eta_mount_optional /storage/emulated/0 "${'$'}eta_rootfs/storage/emulated/0" bind
             fi
-            [ -d /data/local/tmp ] || exit 125
-            eta_mount_required /data/local/tmp "${'$'}eta_rootfs/data/local/tmp" bind
-            "${'$'}eta_busybox" mkdir -p /data/local/tmp/eta || exit 125
-            eta_mount_required /data/local/tmp/eta "${'$'}eta_rootfs/workspace" bind
+            [ -d /data/local/tmp ] || eta_fail_mount local_tmp_mkdir
+            eta_mount_required /data/local/tmp "${'$'}eta_rootfs/data/local/tmp" bind local_tmp
+            [ -d /data/local/tmp/eta ] || eta_fail_mount workspace_mkdir
+            eta_mount_required /data/local/tmp/eta "${'$'}eta_rootfs/workspace" bind workspace
             eta_mount_optional /data/local/tmp/eta "${'$'}eta_rootfs/var/minis/workspace" bind
         """.trimIndent()
         val innerScriptTail = buildLinuxChrootExecScript(effectiveTermType)
@@ -433,6 +445,15 @@ internal class ShellProcessSupervisor(
             "{ [ -x \"${'$'}eta_rootfs/bin/sh\" ] || [ -h \"${'$'}eta_rootfs/bin/sh\" ]; } && " +
             "( [ -x \"${'$'}eta_rootfs/usr/bin/env\" ] || [ -x \"${'$'}eta_rootfs/bin/busybox\" ] ) || " +
             "{ echo 'ETA_LINUX_ENVIRONMENT_NOT_READY' >&2; exit 127; }; " +
+            // unshare 建挂载命名空间前先就地准备宿主工作区，避免命名空间内首次创建触发无上下文 125。
+            "if [ ! -d /data/local/tmp ]; then " +
+            "\"${'$'}eta_busybox\" mkdir -p /data/local/tmp || mkdir -p /data/local/tmp || " +
+            "{ echo 'ETA_LINUX_MOUNT_FAILED:local_tmp_mkdir' >&2; exit 125; }; " +
+            "\"${'$'}eta_busybox\" chown 2000:2000 /data/local/tmp 2>/dev/null || true; " +
+            "\"${'$'}eta_busybox\" chmod 0771 /data/local/tmp 2>/dev/null || true; fi; " +
+            "if [ ! -d /data/local/tmp/eta ]; then " +
+            "\"${'$'}eta_busybox\" mkdir -p /data/local/tmp/eta || mkdir -p /data/local/tmp/eta || " +
+            "{ echo 'ETA_LINUX_MOUNT_FAILED:workspace_mkdir' >&2; exit 125; }; fi; " +
             "\"${'$'}eta_busybox\" unshare -m --propagation private " +
             "\"${'$'}eta_busybox\" sh -c ${shellQuote(innerScript)} eta-linux " +
             "\"${'$'}eta_rootfs\" \"${'$'}eta_busybox\" $mode $payload"

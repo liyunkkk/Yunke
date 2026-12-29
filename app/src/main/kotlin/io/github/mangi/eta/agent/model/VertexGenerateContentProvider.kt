@@ -218,13 +218,9 @@ internal object GeminiInteractionsRequest {
 
 internal object GeminiInteractionHistory {
     fun turns(messages: JSONArray): JSONArray {
-        val start = (0 until messages.length()).firstOrNull {
-            messages.optJSONObject(it)?.let(GeminiEphemeralState::isRunStart) == true
-        } ?: (messages.length() - 1 downTo 0).firstOrNull {
-            messages.optJSONObject(it)?.let { message ->
-                message.optString("role") == "user" && !message.optBoolean("_eta_observation")
-            } == true
-        } ?: messages.length()
+        val start = GeminiEphemeralState.findRunStartIndex(messages) {
+            GeminiEphemeralState.steps(it) != null
+        }
 
         val turns = JSONArray()
         val history = mutableListOf<String>()

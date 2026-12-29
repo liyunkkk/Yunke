@@ -169,6 +169,9 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             delta: String,
         ) {
             if (delta.isEmpty()) return
+            // 尚未建立思考块前忽略前导纯空白增量，避免空壳思考块；建块后保留内部空格与换行。
+            if (kind == AssistantBlockKind.THINKING && delta.isBlank() &&
+                activeVisibleBlock?.kind != AssistantBlockKind.THINKING) return
             val identity = event.contentIdentity(family)
             var block = activeVisibleBlock
                 ?.takeIf { it.kind == kind && it.identity.matches(identity) }
@@ -488,6 +491,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                 )
         }
 
+        val claimedBlockIndexes = mutableSetOf<Int>()
         fun reconcileFinalPart(partIndex: Int, part: FinalContentPart) {
             val identityMatches = contentBlocks.filter { block ->
                 block.kind == part.kind && block.identity.matches(part.identity) }
@@ -504,9 +508,25 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                     streamed.isNotEmpty() && part.rawContent.startsWith(streamed)
                 }
             } else null
-            val matchingBlocks = if (soleTextFallback != null) listOf(soleTextFallback) else identityMatches
+            // 主标识无命中时回退到唯一协议槽位认领未对账的流式块，消除网关改写终态
+            // item_id 导致的重复思考/正文块（上游 538d076c）。
+            val slotMatches = if (identityMatches.isEmpty() && soleTextFallback == null) {
+                contentBlocks.filter { block ->
+                    block.contentIndex !in claimedBlockIndexes &&
+                        block.kind == part.kind && block.identity.matchesSlot(part.identity)
+                }
+            } else emptyList()
+            val matchingBlocks = when {
+                soleTextFallback != null -> listOf(soleTextFallback)
+                identityMatches.isNotEmpty() -> identityMatches
+                else -> slotMatches
+            }
             if (matchingBlocks.size == 1) {
                 val block = matchingBlocks.single()
+                claimedBlockIndexes += block.contentIndex
+                if (block.identity.outputIndex < 0 && part.identity.outputIndex >= 0) {
+                    block.identity = block.identity.copy(outputIndex = part.identity.outputIndex)
+                }
                 if (block.ended && part.content == block.content.toString()) return
                 if (!block.ended && part.rawContent.startsWith(block.content.toString())) {
                     val suffix = part.rawContent.substring(block.content.length)
@@ -520,9 +540,12 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             }
 
             if (matchingBlocks.isNotEmpty()) {
+                matchingBlocks.forEach { claimedBlockIndexes += it.contentIndex }
                 matchingBlocks.filter { !it.ended }.forEach(::finishContentBlock)
                 return
             }
+
+            if (part.kind == AssistantBlockKind.THINKING && part.content.isBlank()) return
 
             if (
                 part.kind == AssistantBlockKind.THINKING &&
@@ -915,7 +938,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
     private data class StreamingContentBlock(
         val kind: AssistantBlockKind,
         val contentIndex: Int,
-        val identity: ResponsesContentIdentity,
+        var identity: ResponsesContentIdentity,
         val content: StringBuilder = StringBuilder(),
         var ended: Boolean = false,
     )
@@ -932,6 +955,11 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             if (outputIndex >= 0 && other.outputIndex >= 0) return outputIndex == other.outputIndex
             return true
         }
+
+        /** 唯一协议槽位：output_index + family + part_index（网关改写 item_id 时兜底对账）。 */
+        fun matchesSlot(other: ResponsesContentIdentity): Boolean =
+            family == other.family && partIndex == other.partIndex &&
+                outputIndex >= 0 && other.outputIndex >= 0 && outputIndex == other.outputIndex
 
         fun matchesItem(otherItemId: String, otherOutputIndex: Int): Boolean =
             when {
