@@ -5,11 +5,18 @@
       "severity": "error",
       "pattern": [
         {
-          "regexp": "^e: file://.*/Yunke/(app/src/[^:]+):(\\d+):(\\d+) (.*)$",
-          "file": 1,
-          "line": 2,
-          "column": 3,
-          "message": 4
+          "regexp": "^e: (.*)$",
+          "message": 1
+        }
+      ]
+    },
+    {
+      "owner": "gradle-diag",
+      "severity": "error",
+      "pattern": [
+        {
+          "regexp": "^(FAILURE: .*|.*FAILED.*|.*error: .*|AAPT: .*|.*Exception.*)$",
+          "message": 1
         }
       ]
     }
