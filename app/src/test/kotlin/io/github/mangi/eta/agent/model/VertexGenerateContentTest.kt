@@ -179,14 +179,14 @@ class VertexGenerateContentTest {
         val compactionBody = VertexGenerateContentRequest.build(cfg, messages, tools, ProviderRequestPurpose.COMPACTION)
         assertEquals("NONE", compactionBody.getJSONObject("toolConfig").getJSONObject("functionCallingConfig").getString("mode"))
 
-        for (effort in listOf(ReasoningEffort.OFF, ReasoningEffort.MINIMAL, ReasoningEffort.MAX)) {
+        for (effort in listOf(ReasoningEffort.OFF, ReasoningEffort.MAX)) {
             assertThrows(IllegalArgumentException::class.java) {
                 VertexGenerateContentRequest.build(cfg.copy(reasoningEffort = effort), messages, tools)
             }
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            VertexGenerateContentRequest.build(cfg.copy(model = "gemini-4-carbon"), messages, tools)
-        }
+        // 协议级档位校验：MINIMAL 与跨模型档位不再被代际白名单拦截。
+        VertexGenerateContentRequest.build(cfg.copy(reasoningEffort = ReasoningEffort.MINIMAL), messages, tools)
+        VertexGenerateContentRequest.build(cfg.copy(model = "gemini-4-carbon"), messages, tools)
     }
 
     @Test
