@@ -5,11 +5,21 @@
       "severity": "error",
       "pattern": [
         {
-          "regexp": "^e: file://.*/Yunke/(app/src/[^:]+):(\\d+):(\\d+) (.*)$",
+          "regexp": "^e: file://.*/Yunke/(.+):(\\d+):(\\d+) (.*)$",
           "file": 1,
           "line": 2,
           "column": 3,
           "message": 4
+        }
+      ]
+    },
+    {
+      "owner": "gradle-diag",
+      "severity": "error",
+      "pattern": [
+        {
+          "regexp": "^(FAILURE: .*|.*FAILED.*|Execution failed for task .*)$",
+          "message": 1
         }
       ]
     }

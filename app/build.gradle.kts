@@ -5,7 +5,7 @@ println("::add-matcher::ci/kotlin-matcher.json")
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     addTestListener(object : org.gradle.api.tasks.testing.TestListener {
         override fun beforeSuite(desc: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun afterSuite(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {}
+        override fun afterSuite(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) { if (desc.parent == null) println("::error::SUITE_DONE " + result.resultType + " total=" + result.testCount + " failed=" + result.failedTestCount + " skipped=" + result.skippedTestCount) }
         override fun beforeTest(desc: org.gradle.api.tasks.testing.TestDescriptor) {}
         override fun afterTest(desc: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
             if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) {
