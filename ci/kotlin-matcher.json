@@ -1,44 +1,11 @@
 {
   "problemMatcher": [
     {
-      "owner": "kotlin-diag",
-      "severity": "error",
-      "pattern": [
-        {
-          "regexp": "^e: file://.*/Yunke/(.+):(\\d+):(\\d+) (.*)$",
-          "file": 1,
-          "line": 2,
-          "column": 3,
-          "message": 4
-        }
-      ]
-    },
-    {
-      "owner": "gradle-diag",
-      "severity": "error",
-      "pattern": [
-        {
-          "regexp": "^(FAILURE: .*|.*FAILED.*|Execution failed for task .*)$",
-          "message": 1
-        }
-      ]
-    },
-    {
       "owner": "kotlin-raw",
       "severity": "error",
       "pattern": [
         {
           "regexp": "^e: (.*)$",
-          "message": 1
-        }
-      ]
-    },
-    {
-      "owner": "gradle-what",
-      "severity": "error",
-      "pattern": [
-        {
-          "regexp": "^> (.*)$",
           "message": 1
         }
       ]
