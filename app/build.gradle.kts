@@ -11,9 +11,6 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
             if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) {
                 val msg = "FAILED_TEST " + desc.className + " " + desc.name + " :: " + result.exception.toString()
                 println("::error::" + msg.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))
-                System.getenv("GITHUB_STEP_SUMMARY")?.let { path ->
-                    runCatching { java.io.File(path).appendText("FAILED_TEST " + desc.className + " " + desc.name + " :: " + result.exception.toString() + "\n\n") }
-                }
             }
         }
     })
