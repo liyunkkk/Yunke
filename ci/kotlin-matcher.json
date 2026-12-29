@@ -22,6 +22,26 @@
           "message": 1
         }
       ]
+    },
+    {
+      "owner": "kotlin-raw",
+      "severity": "error",
+      "pattern": [
+        {
+          "regexp": "^e: (.*)$",
+          "message": 1
+        }
+      ]
+    },
+    {
+      "owner": "gradle-what",
+      "severity": "error",
+      "pattern": [
+        {
+          "regexp": "^> (.*)$",
+          "message": 1
+        }
+      ]
     }
   ]
 }
