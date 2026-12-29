@@ -29,7 +29,10 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.mind.MindBriefSummary
 import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.mind.MindVolume
+import io.github.mangi.eta.agent.mind.MindPulseCoordinator
+import io.github.mangi.eta.data.mind.MindPulseBudget
 import io.github.mangi.eta.data.mind.MindWriteResult
+import io.github.mangi.eta.ui.components.OverlayDropdownPreference
 import io.github.mangi.eta.ui.SwitchPref
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -234,10 +237,21 @@ private fun MindVolumesSection(assistantId: String) {
     val context = LocalContext.current
     val prefs = remember { Prefs.localAgentPreferences() }
     var mindEnabled by remember { mutableStateOf(Prefs.isMindEnabled()) }
+    var pulseEnabled by remember { mutableStateOf(Prefs.isMindPulseEnabled()) }
+    var pulseBudget by remember { mutableStateOf(Prefs.mindPulseDailyBudget()) }
+    var pulseUsed by remember { mutableStateOf(MindPulseBudget.usedLast24h()) }
+    var pulseRunning by remember { mutableStateOf(false) }
+    var pulseNotice by remember { mutableStateOf<String?>(null) }
     DisposableEffect(prefs) {
         val target = prefs ?: return@DisposableEffect onDispose {}
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == Prefs.Keys.AGENT_MIND_ENABLED) mindEnabled = Prefs.isMindEnabled()
+            if (key == Prefs.Keys.AGENT_MIND_PULSE_ENABLED ||
+                key == Prefs.Keys.AGENT_MIND_ENABLED
+            ) {
+                pulseEnabled = Prefs.isMindPulseEnabled()
+                MindPulseCoordinator.syncSchedule(context)
+            }
         }
         target.registerOnSharedPreferenceChangeListener(listener)
         onDispose { target.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -293,7 +307,89 @@ private fun MindVolumesSection(assistantId: String) {
             if (!mindEnabled) {
                 BasicComponent(summary = stringResource(R.string.mind_disabled_summary))
             } else {
+                SwitchPref(
+                    context = context,
+                    prefs = prefs,
+                    title = stringResource(R.string.mind_pulse_title),
+                    summary = stringResource(R.string.mind_pulse_summary),
+                    key = Prefs.Keys.AGENT_MIND_PULSE_ENABLED,
+                    icon = Icons.Rounded.Psychology,
+                )
                 Column(modifier = Modifier.padding(16.dp)) {
+                    val budgetTiers = listOf(10_000, 20_000, 40_000, 80_000, 120_000)
+                    OverlayDropdownPreference(
+                        items = budgetTiers.map { formatNumber(it) },
+                        selectedIndex = budgetTiers.indexOf(pulseBudget)
+                            .takeIf { it >= 0 } ?: budgetTiers.indexOf(40_000),
+                        title = stringResource(R.string.mind_pulse_budget),
+                        summary = stringResource(
+                            R.string.mind_pulse_budget_summary,
+                            formatNumber(pulseUsed),
+                        ),
+                        insideMargin = PaddingValues(0.dp),
+                        enabled = pulseEnabled,
+                        onSelectedIndexChange = { index ->
+                            val value = budgetTiers[index]
+                            val committed = prefs?.edit()
+                                ?.putInt(Prefs.Keys.AGENT_MIND_PULSE_DAILY_BUDGET, value)
+                                ?.commit() == true
+                            if (committed) pulseBudget = value
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        text = stringResource(
+                            if (pulseRunning) R.string.mind_pulse_running
+                            else R.string.mind_pulse_run_now
+                        ),
+                        enabled = !pulseRunning && assistantId.isNotBlank(),
+                        onClick = {
+                            pulseRunning = true
+                            pulseNotice = null
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        MindPulseCoordinator.runPulse(context, manual = true)
+                                    }
+                                }
+                                pulseRunning = false
+                                pulseUsed = MindPulseBudget.usedLast24h()
+                                pulseNotice = result.getOrNull()?.let { pulse ->
+                                    when (pulse.skipReason) {
+                                        null -> context.getString(
+                                            R.string.mind_pulse_done,
+                                            pulse.focusWritten,
+                                            pulse.memoryWritten,
+                                            pulse.signalMessages,
+                                        )
+                                        MindPulseCoordinator.SkipReason.NO_SIGNALS ->
+                                            context.getString(R.string.mind_pulse_no_signals)
+                                        MindPulseCoordinator.SkipReason.NO_MODEL ->
+                                            context.getString(R.string.mind_pulse_no_model)
+                                        MindPulseCoordinator.SkipReason.CONFLICT ->
+                                            context.getString(R.string.mind_pulse_conflict)
+                                        MindPulseCoordinator.SkipReason.BUDGET_EXHAUSTED ->
+                                            context.getString(
+                                                R.string.mind_pulse_budget_exhausted,
+                                            )
+                                        else -> context.getString(R.string.mind_pulse_failed)
+                                    }
+                                } ?: result.exceptionOrNull()?.message
+                                runCatching { reload() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                    pulseNotice?.let { text ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = text,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
                     MindVolumeEditor(
                         title = stringResource(R.string.mind_volume_focus),
                         draft = focusDraft,

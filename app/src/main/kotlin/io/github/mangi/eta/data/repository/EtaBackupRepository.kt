@@ -72,6 +72,12 @@ internal data class EtaBackupDocument(
      * 不升 SCHEMA_VERSION：旧版靠 ignoreUnknownKeys 忽略，恢复时丢 Mind 卷。
      */
     val assistantMindVolumes: Map<String, Map<String, String>>? = null,
+    /**
+     * Mind 脉搏水位线与墓碑表（阶段 2a）；null = 旧备份无此字段，导入时保留现有行，
+     * 避免恢复后脉搏把已处理信号重新学一遍。
+     */
+    val mindPulseWatermarks: List<io.github.mangi.eta.data.db.MindPulseWatermarkEntity>? = null,
+    val mindTombstones: List<io.github.mangi.eta.data.db.MindTombstoneEntity>? = null,
     val assistants: AssistantBackupSnapshot? = null,
     val assistantAvatars: Map<String, String> = emptyMap(),
     val skillRegistry: List<SkillRegistryEntity> = emptyList(),
@@ -564,6 +570,8 @@ internal object EtaBackupRepository {
             memoryMd = AgentMemoryRepository.snapshot(AssistantPrompt.DEFAULT_ID).content,
             assistantMemories = AgentMemoryRepository.exportAll(),
             assistantMindVolumes = MindVaultRepository.exportAll(),
+            mindPulseWatermarks = database.mindPulseDao().allWatermarks(),
+            mindTombstones = database.mindPulseDao().allTombstones(),
             assistants = if (AssistantRepository.isReady()) AssistantRepository.exportSnapshot() else null,
             assistantAvatars = if (AssistantRepository.isReady()) encodeFiles(AssistantRepository.exportAvatars()) else emptyMap(),
             skillRegistry = database.skillDao().registryEntries(),
@@ -636,6 +644,18 @@ internal object EtaBackupRepository {
         }
         AgentMemoryRepository.importAll(document.assistantMemories, document.memoryMd)
         document.assistantMindVolumes?.let { MindVaultRepository.importAll(it) }
+        if (document.mindPulseWatermarks != null || document.mindTombstones != null) {
+            database.withTransaction {
+                document.mindPulseWatermarks?.let { rows ->
+                    database.mindPulseDao().deleteAllWatermarks()
+                    if (rows.isNotEmpty()) database.mindPulseDao().upsertWatermarks(rows)
+                }
+                document.mindTombstones?.let { rows ->
+                    database.mindPulseDao().deleteAllTombstones()
+                    if (rows.isNotEmpty()) database.mindPulseDao().upsertTombstones(rows)
+                }
+            }
+        }
         if (document.schemaVersion >= 2) {
             if (AssistantRepository.isReady()) {
                 document.assistants?.let(AssistantRepository::importSnapshot)
@@ -760,6 +780,19 @@ internal object EtaBackupRepository {
             }
         }
         document.assistantMemories.keys.forEach { io.github.mangi.eta.data.model.AssistantStorage.id(it) }
+        document.mindPulseWatermarks?.let { rows ->
+            require(rows.size <= 100_000) { "Mind 脉搏水位线数量超过限制" }
+            require(rows.all {
+                it.assistantId.isNotBlank() && it.conversationId.isNotBlank() &&
+                    it.lastMessageId.isNotBlank()
+            }) { "Mind 脉搏水位线存在无效行" }
+        }
+        document.mindTombstones?.let { rows ->
+            require(rows.size <= 100_000) { "Mind 墓碑数量超过限制" }
+            require(rows.all {
+                it.assistantId.isNotBlank() && it.fingerprint.isNotBlank()
+            }) { "Mind 墓碑存在无效行" }
+        }
         document.assistantMindVolumes?.let { volumes ->
             require(volumes.size <= 1_000) { "Mind 卷助手数量超过限制" }
             var mindBytes = 0L

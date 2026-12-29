@@ -237,6 +237,10 @@ internal object MindVaultRepository {
         readTombstonesLocked(assistantId).any { it.expiresAtMs > nowMs && it.fingerprint in hashes }
     }
 
+    /** 导出文件版墓碑，供脉搏同步进 Room（阶段 2a）；文件仍是事实源。 */
+    fun exportTombstones(assistantId: String): List<Tombstone> =
+        withAssistantLock(assistantId) { readTombstonesLocked(assistantId) }
+
     fun cascadeForget(
         assistantId: String,
         query: String = "",
@@ -408,7 +412,7 @@ internal object MindVaultRepository {
 
     // ── 内部实现 ──────────────────────────────────────────────────────────
 
-    private data class Tombstone(
+    internal data class Tombstone(
         val fingerprint: String,
         val scope: String,
         val createdAtMs: Long,

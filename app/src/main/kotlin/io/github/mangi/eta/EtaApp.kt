@@ -14,6 +14,7 @@ import io.github.mangi.eta.core.AppFileLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.datastore.SettingsDataStore
+import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
@@ -89,6 +90,8 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         io.github.mangi.eta.ui.components.ComposeSystemTrace.install()
         AgentMemoryRepository.init(this)
         MindVaultRepository.init(this)
+        // Mind 脉搏周期 Job 与开关对齐：默认关时这里只会取消残留 Job。
+        MindPulseCoordinator.syncSchedule(this)
         ProviderRepository.init(this)
         AssistantRepository.init(this)
         McpServerRepository.init(this)

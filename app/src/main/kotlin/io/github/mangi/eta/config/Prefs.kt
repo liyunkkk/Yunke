@@ -53,6 +53,10 @@ internal object Prefs {
         const val SUBAGENT_POLL_GUARD = "agent_subagent_poll_guard"
         /** Mind 主动记忆总开关；默认关闭，开启后记忆卷才会被模型读写。 */
         const val AGENT_MIND_ENABLED = "agent_mind_enabled"
+        /** Mind 后台脉搏子开关；默认关闭，总开关关时一律不跑。 */
+        const val AGENT_MIND_PULSE_ENABLED = "agent_mind_pulse_enabled"
+        /** Mind 脉搏日预算（输入 token）；默认 40000，设置页可调。 */
+        const val AGENT_MIND_PULSE_DAILY_BUDGET = "agent_mind_pulse_daily_budget"
         /** 模型请求重试次数；仅支持 0/3/5/8，默认 3。 */
         const val MODEL_RETRY_COUNT = "model_retry_count"
         /** 模型请求重试退避是否叠加 ±20% 抖动；默认开启。 */
@@ -102,6 +106,7 @@ internal object Prefs {
             AGENT_AUTO_COMPRESS_ENABLED to false,
             SUBAGENT_POLL_GUARD to false,
             AGENT_MIND_ENABLED to false,
+            AGENT_MIND_PULSE_ENABLED to false,
             MODEL_RETRY_JITTER to false,
             AGENT_COMPRESS_CUSTOM_MODEL_ENABLED to false,
             HAPTIC_TOUCH_FEEDBACK to true,
@@ -121,6 +126,7 @@ internal object Prefs {
             AGENT_AUTO_COMPRESS_ENABLED,
             SUBAGENT_POLL_GUARD,
             AGENT_MIND_ENABLED,
+            AGENT_MIND_PULSE_ENABLED,
             MODEL_RETRY_JITTER,
             AGENT_COMPRESS_CUSTOM_MODEL_ENABLED,
             HAPTIC_TOUCH_FEEDBACK,
@@ -207,6 +213,17 @@ internal object Prefs {
     /** Mind 主动记忆总开关，默认关；读取异常时 fail-closed。 */
     fun isMindEnabled(): Boolean =
         runCatching { isEnabled(Keys.AGENT_MIND_ENABLED) }.getOrDefault(false)
+
+    /** Mind 后台脉搏子开关；总开关关或读取异常时 fail-closed。 */
+    fun isMindPulseEnabled(): Boolean =
+        isMindEnabled() &&
+            runCatching { isEnabled(Keys.AGENT_MIND_PULSE_ENABLED) }.getOrDefault(false)
+
+    /** Mind 脉搏日预算（输入 token），钳制在 1 万到 100 万之间。 */
+    fun mindPulseDailyBudget(): Int =
+        runCatching { getInt(Keys.AGENT_MIND_PULSE_DAILY_BUDGET, 40_000) }
+            .getOrDefault(40_000)
+            .coerceIn(10_000, 1_000_000)
 
 
     fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)
