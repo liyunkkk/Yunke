@@ -106,7 +106,7 @@ internal object MindSourceCollector {
     private val OTP_DIGITS = Regex("(?<!\\d)\\d{4,8}(?!\\d)")
     private val NOISE_PATTERNS = listOf(
         Regex("^\\s*\\d{1,3}%\\s*$"),
-        Regex("(?i)(正在下载|下载中|downloading|正在播放|now playing|步数|steps)"),
+        Regex("(?i)(正在下载|下载中|下载\\s*\\d{1,3}%|downloading|正在播放|now playing|步数|steps)"),
         Regex("^\\s*[\\d,]+\\s*(步|steps)\\s*$", RegexOption.IGNORE_CASE),
     )
 
