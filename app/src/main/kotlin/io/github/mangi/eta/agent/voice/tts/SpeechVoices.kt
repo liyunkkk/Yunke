@@ -17,7 +17,7 @@ internal object SpeechVoices {
     }
 
     fun catalog(engine: SpeechEngine, model: String = ""): List<SpeechVoice> = when (engine) {
-        SpeechEngine.DOUBAO -> DoubaoVoices.catalog
+        SpeechEngine.DOUBAO -> if (DoubaoSpeech.isV3(model)) DoubaoVoices.v3Catalog else DoubaoVoices.catalog
         SpeechEngine.OPENAI -> openai
         SpeechEngine.MIMO -> mimo
         SpeechEngine.MINIMAX -> minimax

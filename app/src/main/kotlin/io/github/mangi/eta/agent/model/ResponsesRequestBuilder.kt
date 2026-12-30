@@ -21,7 +21,7 @@ internal object ResponsesRequestBuilder {
             .ifBlank { config.systemPrompt }
         val request = JSONObject()
         mergeExtraBody(request, config.extraBodyJson)
-        RequestBodyMerge.mergeCustomBody(request, config.customBody)
+        RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
         request.remove("eta_media_reasoning")
         request.remove(ImageRequestParameters.CONFIG_KEY) // Local image settings never enter text protocols.
 
@@ -41,6 +41,15 @@ internal object ResponsesRequestBuilder {
         request.remove("previous_response_id")
         request.remove("reasoning")
         ProviderReasoning.applyResponsesRequest(request, config)
+        if (!OpenAiCodexOAuth.isCodexEndpoint(config.baseUrl) && !request.has("max_output_tokens")) {
+            val estimatedChars = instructions.length + input.toString().length + responseTools.toString().length
+            MaxOutputTokens.resolve(
+                requestedMaxTokens = config.maxOutputTokens,
+                contextWindow = config.contextWindow,
+                estimatedInputChars = estimatedChars,
+                minFloor = MaxOutputTokens.OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
+            )?.let { limit -> request.put("max_output_tokens", limit) }
+        }
         config.summaryOutputLimit?.let { request.put("max_output_tokens", it) }
         if (OpenAiCodexOAuth.isCodexEndpoint(config.baseUrl)) {
             request.put("include", JSONArray().put("reasoning.encrypted_content"))
@@ -195,7 +204,9 @@ internal object ResponsesRequestBuilder {
                         .put("type", "function")
                         .put("name", function.optString("name"))
                         .put("description", function.optString("description"))
-                        .put("parameters", deepCopy(function.opt("parameters") ?: JSONObject()))
+                        .put("parameters", OpenAiToolSchema.normalize(
+                            function.optJSONObject("parameters") ?: JSONObject(),
+                        ))
                         .put("strict", false),
                 )
             }

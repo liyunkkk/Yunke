@@ -253,6 +253,29 @@ class AgentPromptBuilderTest {
         assertEquals("现在改用英文回答", messages.getJSONObject(messages.length() - 1).getString("content"))
     }
 
+    @Test
+    fun deviceProfileSummaryIsInjectedIntoSystemPrompt() {
+        val messages = AgentPromptBuilder.buildSystemMessages(
+            config = modelConfig("", terminalTools = false, browserTools = false),
+            skillContext = SkillContext.EMPTY,
+            memoryContext = AgentMemoryContext.DISABLED,
+            rootAvailable = false,
+            deviceProfile = io.github.mangi.eta.agent.device.AgentDeviceProfile(
+                brand = "Xiaomi",
+                manufacturer = "Xiaomi",
+                model = "2211133C",
+                androidRelease = "16",
+                sdkInt = 36,
+                socModel = "SM8550",
+            ),
+        )
+        assertTrue(
+            messages.systemContents().any {
+                it.contains("当前设备：Xiaomi 2211133C | Android 16 (API 36) | SoC SM8550。")
+            },
+        )
+    }
+
     private fun modelConfig(
         systemPrompt: String,
         terminalTools: Boolean,

@@ -84,6 +84,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
+import io.github.mangi.eta.agent.model.CustomBodyFilter
 import io.github.mangi.eta.data.repository.ModelRepository
 import io.github.mangi.eta.agent.model.oauth.GoogleAntigravityOAuth
 import io.github.mangi.eta.agent.model.oauth.OpenAiCodexOAuth
@@ -264,7 +265,7 @@ internal fun ProviderModelsTab(
                     if (provider is GeminiProviderSetting) {
                         ArrowPreference(
                             title = "补入 Gemini 内置预设",
-                            summary = if (isVertex) "仅列出当前地域支持的 Gemini 4 模型；保留已有同 ID 配置" else "使用内置 Gemini 模型目录",
+                            summary = if (isVertex) "仅列出当前地域支持的 Vertex AI 模型；保留已有同 ID 配置" else "使用内置 Gemini 模型目录",
                             enabled = !isFetching && !isMutatingModel,
                             onClick = {
                                 scope.launch {
@@ -950,6 +951,13 @@ private fun ModelEditDialog(
     var contextWindowOverrideText by remember(model.id, isNew) {
         mutableStateOf(model.contextWindowOverride?.toString().orEmpty())
     }
+    var maxOutputTokensText by remember(model.id, isNew) {
+        mutableStateOf(model.effectiveMaxOutputTokens?.toString().orEmpty())
+    }
+    var customBodyJson by remember(model.id, isNew) {
+        mutableStateOf(CustomBodyFilter.formatJsonObject(model.customBody))
+    }
+    var customBodyExpanded by remember(model.id, isNew) { mutableStateOf(false) }
     val automaticReasoning = remember(model.id, model.modelId, model.reasoning, model.reasoningCapabilities) {
         if (provider is GeminiProviderSetting) GeminiModelCapabilities.reasoningCapabilities(model.modelId)
         else ReasoningCapabilityResolver.automaticCapabilities(model)
@@ -985,11 +993,22 @@ private fun ModelEditDialog(
         if (!visionOverrideActive) visionEnabled = automaticVision
     }
     val vertexModelError = if (provider is GeminiProviderSetting && provider.isVertexAi &&
-        modelId.isNotBlank() && !GeminiModelCapabilities.isGemini4(modelId)) "Vertex AI 对话仅支持 Gemini 4 系列模型" else null
+        modelId.isNotBlank() && !GeminiModelCapabilities.isValidModelId(modelId)) "Vertex AI 模型 ID 无效，仅允许字母、数字、点、下划线和连字符" else null
     val contextError = contextWindowInputError(
         contextWindowOverrideText,
         context.getString(R.string.page_the_context_length_must_be_a_positive_integer_06ca7a),
     )
+    val maxOutputValue = maxOutputTokensText.trim().takeIf(String::isNotEmpty)?.toIntOrNull()
+    val maxOutputError = if (
+        maxOutputTokensText.isNotBlank() && (maxOutputValue == null || maxOutputValue <= 0)
+    ) {
+        context.getString(R.string.provider_i18n_max_output_tokens_invalid)
+    } else {
+        null
+    }
+    val customBodyParsed = remember(customBodyJson) { CustomBodyFilter.parseJsonObject(customBodyJson) }
+    val customBodyError = (customBodyParsed as? CustomBodyFilter.ParseResult.Invalid)
+        ?.let { customBodyErrorMessage(context, it.error) }
 
     fun resetAutomaticReasoning() {
         reasoningOverrideActive = false
@@ -1002,6 +1021,8 @@ private fun ModelEditDialog(
         contextWindowOverride = contextWindowOverrideText.trim()
             .takeIf(String::isNotEmpty)
             ?.toInt(),
+        maxOutputTokensOverride = maxOutputValue?.takeUnless { it == model.maxOutputTokens },
+        customBody = (customBodyParsed as CustomBodyFilter.ParseResult.Valid).entries,
         visionOverride = if (visionOverrideActive) visionEnabled else null,
         attachment = model.attachment.takeIf { modelId.trim() == model.modelId },
         inputModalities = if (modelId.trim() == model.modelId) model.inputModalities else listOf(Model.TEXT_MODALITY),
@@ -1009,8 +1030,7 @@ private fun ModelEditDialog(
         reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
             (model.effectiveReasoningCapabilities ?: suggestedReasoning).copy(
                 supportedEfforts = if (provider is GeminiProviderSetting) {
-                    if (provider.isVertexAi) GeminiModelCapabilities.requestReasoningCapabilities(modelId).supportedEfforts
-                    else GeminiModelCapabilities.configurableEfforts
+                    GeminiModelCapabilities.configurableEfforts
                 } else allReasoningEffortTiers,
                 defaultEffort = model.effectiveReasoningCapabilities
                     ?.defaultEffort
@@ -1034,7 +1054,8 @@ private fun ModelEditDialog(
         confirmEnabled = !isSaving &&
                 displayName.isNotBlank() &&
                 modelId.isNotBlank() &&
-                contextError == null && vertexModelError == null,
+                contextError == null && maxOutputError == null &&
+                customBodyError == null && vertexModelError == null,
         cancelEnabled = !isSaving,
         onCancel = onDismiss,
         onConfirm = { onSubmit(updated()) },
@@ -1075,7 +1096,7 @@ private fun ModelEditDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
+                        imeAction = ImeAction.Next,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1092,6 +1113,48 @@ private fun ModelEditDialog(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                 )
+                TextField(
+                    value = maxOutputTokensText,
+                    onValueChange = { maxOutputTokensText = it },
+                    label = stringResource(R.string.provider_i18n_max_output_tokens_label),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val maxOutputHint = maxOutputError ?: model.maxOutputTokens
+                    ?.takeIf { maxOutputTokensText.isBlank() }
+                    ?.let { catalog ->
+                        context.getString(
+                            R.string.provider_i18n_max_output_tokens_fallback,
+                            formatCompactTokenCount(catalog),
+                        )
+                    }
+                maxOutputHint?.let { hint ->
+                    Text(
+                        text = hint,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (maxOutputError != null) {
+                            StatusError
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                ProviderCustomBodySection(
+                    customBodyJson = customBodyJson,
+                    onCustomBodyJsonChange = { customBodyJson = it },
+                    expanded = customBodyExpanded,
+                    onExpandedChange = { customBodyExpanded = it },
+                    summary = stringResource(R.string.provider_i18n_custom_body_model_summary),
+                    thinkingEnabled = reasoningEnabled,
+                    enabled = !isSaving,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     SwitchPreference(
                         checked = reasoningEnabled,

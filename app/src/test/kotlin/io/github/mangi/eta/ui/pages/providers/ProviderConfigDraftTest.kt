@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.pages.providers
 
 import androidx.compose.runtime.saveable.SaverScope
+import io.github.mangi.eta.agent.model.CustomBodyFilter
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomProviderSetting
@@ -18,16 +19,20 @@ class ProviderConfigDraftTest {
         id = "provider-test", name = "Claude", baseUrl = "https://example.invalid", customBody = bodies,
     )
 
-    @Test fun emptyBodyDraftIsValid() {
-        assertEquals(emptyList<CustomBody>(), parseProviderBodies(emptyList()).getOrThrow())
+    @Test fun emptyCustomBodyDraftIsValid() {
+        val draft = ProviderConfigDraft.from(provider()).copy(customBodyJson = "   ")
+        assertEquals(emptyList<CustomBody>(), draft.customBodyEntries().getOrThrow())
     }
 
-    @Test fun parsesAllJsonTypesAndTrimsFieldNames() {
-        val values = listOf("\"1h\"", "true", "123", "null", "{\"nested\":[1,false]}", "[1,\"two\"]", "\"true\"", "\"123\"")
-        val parsed = parseProviderBodies(values.mapIndexed { index, value ->
-            ProviderBodyDraft(key = " field$index ", valueJson = value)
-        }).getOrThrow()
-        assertEquals(values.mapIndexed { index, value -> body("field$index", value) }, parsed)
+    @Test fun parsesAllJsonTypesAndPreservesOrdering() {
+        val draft = ProviderConfigDraft.from(provider()).copy(
+            customBodyJson = """{"eta_prompt_cache":"1h","enabled":true,"count":123,"empty":null,"options":{"nested":[1,false]},"items":[1,"two"],"quoted_bool":"true","quoted_number":"123"}""",
+        )
+        val parsed = draft.customBodyEntries().getOrThrow()
+        assertEquals(
+            listOf("eta_prompt_cache", "enabled", "count", "empty", "options", "items", "quoted_bool", "quoted_number"),
+            parsed.map { it.key },
+        )
         assertTrue((parsed[0].value as JsonPrimitive).isString)
         assertFalse((parsed[1].value as JsonPrimitive).isString)
         assertFalse((parsed[2].value as JsonPrimitive).isString)
@@ -36,26 +41,25 @@ class ProviderConfigDraftTest {
         assertTrue((parsed[7].value as JsonPrimitive).isString)
     }
 
-    @Test fun rejectsBlankAndDuplicateFieldNames() {
-        assertTrue(parseProviderBodies(listOf(ProviderBodyDraft(key = " ", valueJson = "1"))).isFailure)
-        assertTrue(parseProviderBodies(listOf(
-            ProviderBodyDraft(key = " key ", valueJson = "1"),
-            ProviderBodyDraft(key = "key", valueJson = "2"),
-        )).isFailure)
+    @Test fun rejectsProtectedBlankAndNonObjectCustomBody() {
+        for (raw in listOf("""{"  ":1}""", """{"stream":false}""", "[1,2,3]")) {
+            val draft = ProviderConfigDraft.from(provider()).copy(customBodyJson = raw)
+            assertTrue(raw, draft.customBodyEntries().isFailure)
+        }
     }
 
     @Test fun rejectsIncompleteAndNonJsonLiteralsIncludingNestedValues() {
-        for (value in listOf("", "1h", "undefined", "NaN", "Infinity", "01", "+1", "[NaN]", "{\"x\":undefined}", "{", "true false")) {
-            assertTrue("Must reject invalid JSON", parseProviderBodies(listOf(
-                ProviderBodyDraft(key = "field", valueJson = value),
-            )).isFailure)
+        for (value in listOf("", "1h", "undefined", "NaN", "Infinity", "01", "+1", "[NaN]", """{"x":undefined}""", "{", "true false")) {
+            val draft = ProviderConfigDraft.from(provider()).copy(customBodyJson = """{"field":$value}""")
+            assertTrue("Must reject invalid JSON: $value", draft.customBodyEntries().isFailure)
         }
     }
 
     @Test fun parseErrorsDoNotExposeEnteredSecrets() {
-        val error = parseProviderBodies(listOf(
-            ProviderBodyDraft(key = "private_field", valueJson = "\"SECRET_SENTINEL"),
-        )).exceptionOrNull()
+        val draft = ProviderConfigDraft.from(provider()).copy(
+            customBodyJson = """{"private_field":"SECRET_SENTINEL}""",
+        )
+        val error = draft.customBodyEntries().exceptionOrNull()
         assertNotNull(error)
         assertFalse(error!!.message.orEmpty().contains("SECRET_SENTINEL"))
         assertNull(error.cause)
@@ -64,15 +68,12 @@ class ProviderConfigDraftTest {
     @Test fun fromProviderKeepsJsonRepresentationsAndOrdering() {
         val bodies = listOf(body("eta_prompt_cache", "\"5m\""), body("options", "{\"enabled\":true}"))
         val draft = ProviderConfigDraft.from(provider(bodies))
-        assertEquals(bodies.map { it.key }, draft.bodies.map { it.key })
-        assertEquals(bodies, parseProviderBodies(draft.bodies).getOrThrow())
+        assertEquals(bodies, draft.customBodyEntries().getOrThrow())
+        assertEquals(CustomBodyFilter.formatJsonObject(bodies), draft.customBodyJson)
     }
 
-    @Test fun saverPreservesIncompleteBodyDraftAndStableRowIds() {
-        val draft = ProviderConfigDraft.from(provider()).copy(bodies = listOf(
-            ProviderBodyDraft(id = "row-1", key = "eta_prompt_cache", valueJson = "\"1h\""),
-            ProviderBodyDraft(id = "row-2", key = "unfinished", valueJson = "{"),
-        ))
+    @Test fun saverPreservesIncompleteCustomBodyDraft() {
+        val draft = ProviderConfigDraft.from(provider()).copy(customBodyJson = "{")
         val saved = with(ProviderConfigDraftSaver) { SaverScope { true }.save(draft) }
         assertEquals(draft, ProviderConfigDraftSaver.restore(requireNotNull(saved)))
     }
@@ -83,14 +84,12 @@ class ProviderConfigDraftTest {
             OpenAiCompatibleProviderSetting(id = "openai", name = "OpenAI", baseUrl = "https://example.invalid"),
             CustomProviderSetting(id = "custom", name = "Custom", baseUrl = "https://example.invalid"),
         )
-        val bodies = parseProviderBodies(listOf(
-            ProviderBodyDraft(key = "eta_prompt_cache", valueJson = "\"1h\""),
-        )).getOrThrow()
+        val bodies = listOf(body("eta_prompt_cache", "\"1h\""))
         for (source in providers) {
             val updated = update(source, bodies)
             assertEquals(source::class, updated::class)
             assertEquals(bodies, updated.customBody)
-            assertEquals(bodies, parseProviderBodies(ProviderConfigDraft.from(updated).bodies).getOrThrow())
+            assertEquals(bodies, ProviderConfigDraft.from(updated).customBodyEntries().getOrThrow())
             assertTrue(update(updated, emptyList()).customBody.isEmpty())
         }
     }

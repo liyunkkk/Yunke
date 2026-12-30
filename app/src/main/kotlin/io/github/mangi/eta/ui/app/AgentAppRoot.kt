@@ -17,6 +17,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -64,6 +66,7 @@ import io.github.mangi.eta.ui.AgentTaskSurfacePrompt
 import io.github.mangi.eta.ui.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.HapticsSettingsScreen
 import io.github.mangi.eta.ui.ErrorReconnectSettingsScreen
+import io.github.mangi.eta.ui.CompressConversationDialog
 import io.github.mangi.eta.ui.ContextCompressionSettingsScreen
 import io.github.mangi.eta.ui.SettingsScreen
 import io.github.mangi.eta.ui.SystemTakeoverSettingsScreen
@@ -81,6 +84,7 @@ import io.github.mangi.eta.ui.model.AgentSystemEnhanceAction
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
 import io.github.mangi.eta.ui.model.PermissionHealthAction
+import io.github.mangi.eta.ui.model.SlashCommandId
 import io.github.mangi.eta.ui.navigation.AgentNavigator
 import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.pages.providers.ModelProviderDetailScreen
@@ -95,6 +99,8 @@ import io.github.mangi.eta.ui.screens.chat.ManageChatsScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
+import io.github.mangi.eta.ui.screens.mcp.McpServerCallsScreen
+import io.github.mangi.eta.ui.screens.mcp.McpServerHostScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
@@ -137,6 +143,8 @@ internal fun AgentAppRoot(
     assistantConversationKey: String? = null,
     requestedScheduledTaskId: String? = null,
     onScheduledTaskOpened: () -> Unit = {},
+    openMcpServerHost: Boolean = false,
+    onMcpServerHostOpened: () -> Unit = {},
     archivedConversationRequest: ArchivedConversationLaunchRequest? = null,
     onArchivedConversationOpened: () -> Unit = {},
     inboundShareUris: List<String> = emptyList(),
@@ -146,6 +154,12 @@ internal fun AgentAppRoot(
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
+    LaunchedEffect(openMcpServerHost) {
+        if (openMcpServerHost) {
+            if (backStack.lastOrNull() != AppRoute.McpServerHost) backStack.add(AppRoute.McpServerHost)
+            onMcpServerHostOpened()
+        }
+    }
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
@@ -268,6 +282,7 @@ internal fun AgentAppRoot(
     var conversationExportMarkdownId by rememberSaveable { mutableStateOf<String?>(null) }
     var conversationExportMarkdownTitle by rememberSaveable { mutableStateOf("") }
     var conversationExportMarkdownConfirmation by rememberSaveable { mutableStateOf(false) }
+    var showSlashCompressDialog by remember { mutableStateOf(false) }
 
     val conversationExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -425,6 +440,35 @@ internal fun AgentAppRoot(
         }
     }
 
+    // 斜杠面板内置命令：全部复用现有动作入口，不新写动作逻辑。
+    fun handleSlashCommand(id: SlashCommandId) {
+        when (id) {
+            SlashCommandId.STOP -> agentState.pauseCurrentRun()
+            SlashCommandId.COMPACT -> showSlashCompressDialog = true
+            SlashCommandId.TERMINAL -> pushRoute(AppRoute.Terminal)
+            SlashCommandId.BROWSER -> pushRoute(AppRoute.Browser)
+            SlashCommandId.EXPORT -> {
+                val conversationId = agentState.conversationPaneState.selectedConversationId
+                if (conversationId == null) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.slash_command_export_unavailable),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else if (conversationExportMarkdownId != null) {
+                    Toast.makeText(context, "已有会话导出任务，请等待完成。", Toast.LENGTH_SHORT).show()
+                } else {
+                    conversationExportMarkdownId = conversationId
+                    conversationExportMarkdownTitle = agentState.conversationPaneState.conversations
+                        .find { it.id == conversationId }?.title
+                        ?.ifBlank { context.getString(R.string.conversation_unnamed) }
+                        ?: context.getString(R.string.conversation_unnamed)
+                    conversationExportMarkdownConfirmation = true
+                }
+            }
+        }
+    }
+
     fun pushFromDrawer(route: AppRoute) {
         // 先收起抽屉再入栈：NavDisplay 若带着打开的侧栏+聊天页一起转场，底部按钮会顿一下。
         conversationPaneOpen = false
@@ -494,6 +538,7 @@ internal fun AgentAppRoot(
             onDismissConversationPane = { conversationPaneOpen = false },
             onSearchConversations = { query -> agentState.updateSearchQuery(query) },
             onNewConversation = { createConversation() },
+            onOpenWorkbench = { pushRoute(AppRoute.SessionWorkbench) },
             onOpenTerminal = { pushRoute(AppRoute.Terminal) },
             onOpenBrowser = { pushRoute(AppRoute.Browser) },
             onOpenWorkspace = { pushRoute(AppRoute.Workspace) },
@@ -566,14 +611,32 @@ internal fun AgentAppRoot(
             onOpenSettings = { pushFromDrawer(AppRoute.Settings) },
             onOpenModelProviders = { pushFromDrawer(AppRoute.ModelProviders) },
         ) { padding ->
+            val layoutDirection = LocalLayoutDirection.current
+            val isHomeRoute = route is AppRoute.Home
+            val homeTopInset = if (isHomeRoute) padding.calculateTopPadding() else 0.dp
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .then(
+                        if (isHomeRoute) {
+                            // 聊天首页保留顶部延伸区，让消息滚进顶栏后方呈现渐进毛玻璃模糊；
+                            // 顶栏高度经 LocalChatHomeTopBarInset 下发给列表 contentPadding.top。
+                            Modifier.padding(
+                                start = padding.calculateStartPadding(layoutDirection),
+                                end = padding.calculateEndPadding(layoutDirection),
+                                bottom = padding.calculateBottomPadding(),
+                            )
+                        } else {
+                            Modifier.padding(padding)
+                        },
+                    ),
             ) {
-                CompositionLocalProvider(LocalStreamingMarkdownStates provides streamingMarkdownCache.forConversation(
-                    agentState.conversationPaneState.selectedConversationId ?: "new-conversation"
-                )) {
+                CompositionLocalProvider(
+                    LocalChatHomeTopBarInset provides homeTopInset,
+                    LocalStreamingMarkdownStates provides streamingMarkdownCache.forConversation(
+                        agentState.conversationPaneState.selectedConversationId ?: "new-conversation",
+                    ),
+                ) {
                     content()
                 }
             }
@@ -678,6 +741,7 @@ internal fun AgentAppRoot(
                                 AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
                                 AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
                                 AgentHomeAction.OpenBrowser -> pushRoute(AppRoute.Browser)
+                                is AgentHomeAction.SlashCommand -> handleSlashCommand(action.id)
                                 is AgentHomeAction.EditAssistant -> pushRoute(AppRoute.AssistantEdit(action.id))
                                 AgentHomeAction.ExpandRunTrace -> Unit
                             }
@@ -720,6 +784,7 @@ internal fun AgentAppRoot(
                                 AgentChatAction.AbortPausedRun -> stopMainReply()
                                 is AgentChatAction.AssistantSelected -> agentState.selectAssistant(action.id)
                                 AgentChatAction.OpenBrowser -> pushRoute(AppRoute.Browser)
+                                is AgentChatAction.SlashCommand -> handleSlashCommand(action.id)
                                 is AgentChatAction.EditAssistant -> pushRoute(AppRoute.AssistantEdit(action.id))
                                 is AgentChatAction.ImageAttached -> agentState.attachImage(action.uri)
                                 is AgentChatAction.VideoAttached -> agentState.attachVideo(action.uri)
@@ -979,6 +1044,34 @@ internal fun AgentAppRoot(
             entry<AppRoute.Workspace>(swipeDismiss = swipeDismiss) {
                 WorkspaceScreen(onBack = ::popRoute)
             }
+            entry<AppRoute.SessionWorkbench>(swipeDismiss = swipeDismiss) {
+                val selectedConversationId = agentState.conversationPaneState.selectedConversationId
+                val conversationTitle = selectedConversationId?.let { id ->
+                    agentState.conversationPaneState.conversations.find { it.id == id }?.title
+                }.orEmpty().ifBlank { context.getString(R.string.app_name) }
+                io.github.mangi.eta.ui.screens.workbench.SessionWorkbenchScreen(
+                    conversationId = selectedConversationId,
+                    conversationTitle = conversationTitle,
+                    messages = agentState.homeState.messages,
+                    subAgents = shellHomeState.childStatusRoster,
+                    onBack = ::popRoute,
+                    onOpenBrowser = { pushRoute(AppRoute.Browser) },
+                    onOpenTerminal = { pushRoute(AppRoute.Terminal) },
+                    onOpenWorkspaceScreen = { pushRoute(AppRoute.Workspace) },
+                    onJumpToMessage = { messageId ->
+                        agentState.openHistorySearchHit(
+                            io.github.mangi.eta.ui.model.MessageSearchHit(
+                                conversationId = selectedConversationId.orEmpty(),
+                                conversationTitle = conversationTitle,
+                                messageId = messageId,
+                                snippet = "",
+                                roleLabel = "",
+                            ),
+                        )
+                        popRoute()
+                    },
+                )
+            }
             entry<AppRoute.UsageStats>(swipeDismiss = swipeDismiss) {
                 UsageStatsScreen(onBack = ::popRoute)
             }
@@ -1198,6 +1291,15 @@ internal fun AgentAppRoot(
                     onBack = ::popRoute,
                 )
             }
+            entry<AppRoute.McpServerHost>(swipeDismiss = swipeDismiss) {
+                McpServerHostScreen(
+                    onNavigate = { route -> pushRoute(route) },
+                    onBack = ::popRoute,
+                )
+            }
+            entry<AppRoute.McpServerCalls>(swipeDismiss = swipeDismiss) {
+                McpServerCallsScreen(onBack = ::popRoute)
+            }
             entry<AppRoute.McpServerDetail>(swipeDismiss = swipeDismiss) { route ->
                 McpServerDetailScreen(
                     serverId = route.serverId,
@@ -1314,6 +1416,15 @@ internal fun AgentAppRoot(
             },
         )
     }
+
+    CompressConversationDialog(
+        show = showSlashCompressDialog,
+        isCompressing = shellHomeState.isCompressingContext || shellHomeState.isWaitingForCompression,
+        onDismiss = { showSlashCompressDialog = false },
+        onConfirm = { providerId, modelId, onFinished ->
+            agentState.compressCurrentConversation(providerId, modelId, onFinished)
+        },
+    )
 
     if (conversationExportMarkdownConfirmation) {
         AdaptiveConfirmDialog(

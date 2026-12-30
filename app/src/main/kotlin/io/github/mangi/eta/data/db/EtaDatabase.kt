@@ -28,8 +28,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ConversationTodoEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
+        MindPulseWatermarkEntity::class,
+        MindTombstoneEntity::class,
     ],
-    version = 38,
+    version = 40,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -41,6 +43,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun subAgentRunDao(): SubAgentRunDao
     abstract fun conversationTodoDao(): ConversationTodoDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun mindPulseDao(): MindPulseDao
 
     companion object {
         @Volatile
@@ -86,6 +89,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_35_36,
                         MIGRATION_36_37,
                         MIGRATION_37_38,
+                        MIGRATION_38_39,
+                        MIGRATION_39_40,
                     )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
@@ -345,6 +350,52 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     "ALTER TABLE scheduled_tasks ADD COLUMN show_running_notification INTEGER NOT NULL DEFAULT 0"
                 )
             }
+        }
+
+        internal val MIGRATION_38_39 = Migration(38, 39) { database ->
+            if (!tableHasColumn(database, "provider_models", "max_output_tokens")) {
+                database.execSQL(
+                    "ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER",
+                )
+            }
+            if (!tableHasColumn(database, "provider_models", "max_output_tokens_override")) {
+                database.execSQL(
+                    "ALTER TABLE provider_models ADD COLUMN max_output_tokens_override INTEGER",
+                )
+            }
+        }
+
+/**
+         * Mind 后台脉搏（阶段 2a）：新增采集水位线与遗忘墓碑两表。
+         * 只加表不改既有结构；开关默认关，升级后无任何后台行为变化。
+         */
+        internal val MIGRATION_39_40 = Migration(39, 40) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS mind_pulse_watermarks (" +
+                    "assistant_id TEXT NOT NULL, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "last_message_id TEXT NOT NULL, " +
+                    "last_sort_index INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL, " +
+                    "PRIMARY KEY(assistant_id, conversation_id))"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_mind_pulse_watermarks_assistant_id " +
+                    "ON mind_pulse_watermarks (assistant_id)"
+            )
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS mind_tombstones (" +
+                    "assistant_id TEXT NOT NULL, " +
+                    "fingerprint TEXT NOT NULL, " +
+                    "scope TEXT NOT NULL, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "expires_at INTEGER NOT NULL, " +
+                    "PRIMARY KEY(assistant_id, fingerprint))"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_mind_tombstones_assistant_id_expires_at " +
+                    "ON mind_tombstones (assistant_id, expires_at)"
+            )
         }
 
         internal val MIGRATION_30_31 = Migration(30, 31) { database ->

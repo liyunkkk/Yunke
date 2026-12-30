@@ -40,7 +40,8 @@ internal enum class ImageGenAspectRatio(val wireValue: String, val displayLabel:
 internal enum class ImageGenResolution(val wireValue: String, val displayLabel: String) {
     R_1K("1K", "1K 标准"),
     R_2K("2K", "2K 高清"),
-    R_4K("4K", "4K 超清");
+    R_4K("4K", "4K 超清"),
+    R_8K("8K", "8K 极清");
 
     companion object {
         fun fromWireValue(value: String?): ImageGenResolution {
@@ -49,6 +50,7 @@ internal enum class ImageGenResolution(val wireValue: String, val displayLabel: 
                 "1K", "STANDARD", "LOW", "MEDIUM" -> R_1K
                 "2K", "HD", "HIGH" -> R_2K
                 "4K", "ULTRA" -> R_4K
+                "8K" -> R_8K
                 else -> R_1K
             }
         }
@@ -61,9 +63,20 @@ internal data class ImageGenModelPreset(
     val note: String,
 )
 
+@Serializable
+internal data class FetchedImageGenModel(
+    val id: String,
+    val displayName: String = "",
+    val ownedBy: String = "",
+) {
+    val label: String
+        get() = displayName.trim().ifEmpty { id }
+}
+
 internal object ImageGenModelPresets {
     val GEMINI: List<ImageGenModelPreset> = listOf(
-        ImageGenModelPreset("gemini-nano-banana-2.1", "Nano Banana 2.1", "主力推荐 · 1K/2K/4K 与多图一致"),
+        ImageGenModelPreset("gemini-nano-banana-3", "Nano Banana 3", "最新主力 · 支持 1K~8K 与多图编辑"),
+        ImageGenModelPreset("gemini-nano-banana-2.1", "Nano Banana 2.1", "1K/2K/4K 与多图一致"),
         ImageGenModelPreset("gemini-3.1-flash-lite-image", "Nano Banana 2 Lite", "极速低价 · 仅 1K 分辨率"),
         ImageGenModelPreset("gemini-3.1-flash-image", "Nano Banana 2", "支持 1K~4K 与多参考图"),
         ImageGenModelPreset("gemini-3-pro-image", "Nano Banana Pro", "专业排版与复杂指令推理"),
@@ -123,7 +136,7 @@ internal data class GeminiImageConfig(
     val vertexLocation: String = GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
 ) {
     companion object {
-        const val DEFAULT_MODEL = "gemini-nano-banana-2.1"
+        const val DEFAULT_MODEL = "gemini-nano-banana-3"
     }
 }
 
@@ -210,6 +223,7 @@ internal data class ImageGenSettings(
     val doubao: DoubaoImageConfig = DoubaoImageConfig(),
     val qwen: QwenImageConfig = QwenImageConfig(),
     val siliconFlow: SiliconFlowImageConfig = SiliconFlowImageConfig(),
+    val fetchedModels: Map<String, List<FetchedImageGenModel>> = emptyMap(),
 ) {
     companion object {
         const val STANDALONE_LINK_ID = "__standalone__"

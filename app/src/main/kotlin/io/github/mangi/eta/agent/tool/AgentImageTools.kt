@@ -39,7 +39,7 @@ internal class AgentImageTools(
         }
         val source = resolveExistingImagePath(mapped, requested)
         val sourceKind = when {
-            source.startsWith("content://") -> ImageSourceKind.ContentUri
+            source.startsWith("content://") && !source.contains('\u0000') -> ImageSourceKind.ContentUri
             source.startsWith("/") && !source.contains('\u0000') -> ImageSourceKind.File
             else -> return sensitive(error("IMAGE_PATH_DENIED", "图片或视频路径必须是绝对路径、file URI 或已授权的 content URI"))
         }
@@ -53,15 +53,9 @@ internal class AgentImageTools(
         return try {
             val staged = copyAsApp(source, sourceKind, temporaryFile, maxBytes)
             if (!staged) {
-                if (!rootAvailable()) {
-                    return sensitive(error("IMAGE_ACCESS_DENIED", "YUNKe 无法读取此文件；请先通过文件选择器导入或授予读取权限"))
+                stageWithRoot(source, sourceKind, temporaryFile, maxBytes)?.let { failure ->
+                    return sensitive(failure)
                 }
-                val copyResult = root.execute(
-                    imageCopyCommand(source, sourceKind, temporaryFile, maxBytes),
-                    timeoutMillis = READ_TIMEOUT_MS,
-                    maxOutputBytes = 8 * 1024,
-                )
-                if (!copyResult.ok) return sensitive(copyFailure(copyResult))
             }
             val sniffedVideo = AgentVideoCodec.sniffFile(temporaryFile) != null
             val video = AgentVideoCodec.previewFromFile(temporaryFile, source)
@@ -156,18 +150,55 @@ internal class AgentImageTools(
         false
     }
 
-    private fun imageCopyCommand(
+    private fun stageWithRoot(
+        source: String,
+        sourceKind: ImageSourceKind,
+        temporaryFile: File,
+        maxBytes: Long,
+    ): String? {
+        if (!rootAvailable()) {
+            return error("IMAGE_ACCESS_DENIED", "YUNKe 无法读取此文件；请先通过文件选择器导入或授予读取权限")
+        }
+        if (sourceKind == ImageSourceKind.File) {
+            // Android /system/bin/sh (mksh) 的 [ -le ] 为 32 位有符号整数，源文件 >2 GiB 时
+            // stat 字节数会回绕成负数误判未超限；只在 shell 取字节数，Kotlin 侧按 64 位 Long 校验。
+            val probe = root.execute(
+                imageProbeCommand(source),
+                timeoutMillis = READ_TIMEOUT_MS,
+                maxOutputBytes = 8 * 1024,
+            )
+            if (!probe.ok) return copyFailure(probe)
+            val sourceBytes = probe.stdout.trim().toLongOrNull()?.takeIf { it >= 0L }
+                ?: return error("IMAGE_STAGE_FAILED", "Root 无法读取文件大小")
+            if (sourceBytes > maxBytes) throw BoundedFileCopy.TooLargeException()
+        }
+        val copyResult = root.execute(
+            imageCopyCommand(source, sourceKind, temporaryFile, maxBytes),
+            timeoutMillis = READ_TIMEOUT_MS,
+            maxOutputBytes = 8 * 1024,
+        )
+        if (isRootAccessFailure(copyResult)) return copyFailure(copyResult)
+        if (temporaryFile.length() > maxBytes) throw BoundedFileCopy.TooLargeException()
+        return if (copyResult.ok) null else copyFailure(copyResult)
+    }
+
+    internal fun imageProbeCommand(source: String): String {
+        val quoted = shellQuote(source)
+        return "[ -f $quoted ] || exit 21; stat -c %s -- $quoted || exit 23"
+    }
+
+    internal fun imageCopyCommand(
         source: String,
         sourceKind: ImageSourceKind,
         destination: File,
         maxBytes: Long,
     ): String = when (sourceKind) {
-        ImageSourceKind.File -> "[ -f ${shellQuote(source)} ] || exit 21; " +
-            "[ \"$(stat -c %s ${shellQuote(source)})\" -le $maxBytes ] || exit 22; " +
-            "cp ${shellQuote(source)} ${shellQuote(destination.absolutePath)} || exit 23"
-        ImageSourceKind.ContentUri -> "content read --uri ${shellQuote(source)} 2>/dev/null | " +
-            "head -c ${maxBytes + 1L} > ${shellQuote(destination.absolutePath)} && " +
-            "[ \"$(stat -c %s ${shellQuote(destination.absolutePath)})\" -le $maxBytes ]"
+        ImageSourceKind.File ->
+            "cp -- ${shellQuote(source)} ${shellQuote(destination.absolutePath)} || exit 23"
+        // pipefail 防止 content read 失败被 head -c 的 0 退出码吞掉；超限由 Kotlin 侧按暂存文件长度判定。
+        ImageSourceKind.ContentUri -> "set -o pipefail 2>/dev/null; " +
+            "content read --uri ${shellQuote(source)} 2>/dev/null | " +
+            "head -c ${maxBytes + 1L} > ${shellQuote(destination.absolutePath)} || exit 23"
     }
 
     private fun imageCacheDirectory(): File =
@@ -175,10 +206,15 @@ internal class AgentImageTools(
             ?.takeIf { it.isDirectory || it.mkdirs() }
             ?: context.cacheDir
 
-    private fun copyFailure(result: BoundedRootCommandExecutor.Result): String = when (result.exitCode) {
-        21 -> error("IMAGE_SOURCE_UNAVAILABLE", "图片源文件不存在或当前不可读")
-        22 -> error("IMAGE_TOO_LARGE", "文件超过大小限制")
-        23 -> error("IMAGE_STAGE_FAILED", "Root 无法将文件复制到 YUNKe 临时缓存")
+    private fun isRootAccessFailure(result: BoundedRootCommandExecutor.Result): Boolean =
+        result.errorCode == "ROOT_REQUIRED" || result.errorCode == "ROOT_UNAVAILABLE"
+
+    private fun copyFailure(result: BoundedRootCommandExecutor.Result): String = when {
+        isRootAccessFailure(result) ->
+            error("IMAGE_ACCESS_DENIED", "YUNKe 无法读取此文件；请先通过文件选择器导入或授予读取权限")
+        result.exitCode == 21 -> error("IMAGE_SOURCE_UNAVAILABLE", "图片源文件不存在或当前不可读")
+        result.exitCode == 23 -> error("IMAGE_STAGE_FAILED", "Root 无法将文件复制到 YUNKe 临时缓存")
+        result.timedOut -> error("IMAGE_STAGE_TIMEOUT", "读取文件超时")
         else -> error("IMAGE_UNAVAILABLE", "图片或视频读取失败")
     }
 
@@ -192,7 +228,7 @@ internal class AgentImageTools(
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
-    private enum class ImageSourceKind {
+    internal enum class ImageSourceKind {
         File,
         ContentUri,
     }

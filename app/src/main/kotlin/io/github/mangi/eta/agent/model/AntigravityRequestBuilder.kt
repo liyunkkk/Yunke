@@ -97,6 +97,16 @@ internal object AntigravityRequestBuilder {
             }
         }
         val generation = JSONObject()
+        if (!isImageModel) {
+            val estimatedChars = contents.toString().length +
+                systemParts.toString().length +
+                declarations.toString().length
+            MaxOutputTokens.resolve(
+                requestedMaxTokens = config.maxOutputTokens,
+                contextWindow = config.contextWindow,
+                estimatedInputChars = estimatedChars,
+            )?.let { generation.put("maxOutputTokens", it) }
+        }
         config.summaryOutputLimit?.let { generation.put("maxOutputTokens", it) }
         // CCA 的 thinkingConfig 只认 thinkingLevel(low/medium/high)；thinkingBudget 与
         // includeThoughts 属 Gemini 通用字段，直接发会被判参数无效。

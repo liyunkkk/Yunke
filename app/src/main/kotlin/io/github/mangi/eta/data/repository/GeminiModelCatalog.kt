@@ -62,6 +62,7 @@ internal object GeminiModelCatalog {
                 ownedBy = "google",
                 contextWindow = row.positiveInt("inputTokenLimit"),
                 contextWindowOverride = row.positiveInt("inputTokenLimit"),
+                maxOutputTokens = row.positiveInt("outputTokenLimit"),
                 inputModalities = if (capabilities != null) listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY) else emptyList(),
                 outputModalities = listOf(Model.TEXT_MODALITY),
                 toolCall = true.takeIf { capabilities != null },
@@ -130,7 +131,7 @@ internal object GeminiModelCatalog {
         ProviderUrls.validateVertexChatEndpoint(provider.baseUrl, provider.vertexProject, provider.vertexLocation)
         val model = if (provider.models.isEmpty()) OfficialModelCatalog.modelsForProvider(provider).firstOrNull()
             else provider.selectedOrFirstModel(preferredModelId)
-        requireNotNull(model) { "请先保存连接并为当前地域添加或启用一个 Gemini 4 模型。" }
+        requireNotNull(model) { "请先保存连接并为当前地域添加或启用一个 Vertex AI 模型。" }
         val url = ProviderUrls.vertexCountTokensUrl(
             baseUrl = provider.baseUrl,
             model = model.modelId,

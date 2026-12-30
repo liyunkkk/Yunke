@@ -11,10 +11,14 @@ import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppFileLogger
+import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.datastore.SettingsDataStore
+import io.github.mangi.eta.agent.mind.MindPulseCoordinator
+import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
+import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.AssistantRepository
@@ -69,6 +73,7 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
     override fun onCreate() {
         super.onCreate()
         Prefs.initLocal(this)
+        AppStrings.init(this)
         io.github.mangi.eta.ui.haptics.AppForeground.install(this)
         if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
             return
@@ -84,9 +89,13 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         AppFileLogger.install(this)
         io.github.mangi.eta.ui.components.ComposeSystemTrace.install()
         AgentMemoryRepository.init(this)
+        MindVaultRepository.init(this)
+        // Mind 脉搏周期 Job 与开关对齐：默认关时这里只会取消残留 Job。
+        MindPulseCoordinator.syncSchedule(this)
         ProviderRepository.init(this)
         AssistantRepository.init(this)
         McpServerRepository.init(this)
+        McpServerHostSettingsRepository.init(this)
         runBlocking(Dispatchers.IO) {
             runCatching {
                 initializeSubAgentConfigurationBeforeWork()

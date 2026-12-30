@@ -113,6 +113,9 @@ sealed interface AppRoute : NavKey {
     data object Workspace : AppRoute
 
     @Serializable
+    data object SessionWorkbench : AppRoute
+
+    @Serializable
     data class LinuxFiles(val distribution: String) : AppRoute
 
     @Serializable
@@ -123,6 +126,12 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data class McpServerDetail(val serverId: String) : AppRoute
+
+    @Serializable
+    data object McpServerHost : AppRoute
+
+    @Serializable
+    data object McpServerCalls : AppRoute
 
     @Serializable
     data class ModelProviderDetail(val providerId: String) : AppRoute

@@ -52,7 +52,7 @@ class SpeechModelIsolationTest {
         val chat = AgentModelPickerProjector.project(listOf(speech), "s", "seed-tts-2.0")
         assertTrue(chat.providerGroups.isEmpty())
         val picker = AgentModelPickerProjector.project(listOf(speech), "s", "seed-tts-2.0", includeSpeechModels = true)
-        assertEquals(listOf("seed-audio-1.0", "seed-tts-2.0"), picker.providerGroups.single().models.map { it.modelId })
+        assertEquals(listOf("doubao-seed-tts-3.0", "seed-audio-1.0", "seed-tts-2.0"), picker.providerGroups.single().models.map { it.modelId })
     }
 
     @Test fun chatProviderCosyVoiceAppearsOnlyInReadAloudPicker() {

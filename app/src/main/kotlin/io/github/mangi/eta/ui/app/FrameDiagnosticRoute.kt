@@ -38,10 +38,13 @@ internal fun AppRoute.frameDiagnosticPage(): FrameDiagnosticPage = when (this) {
     AppRoute.LinuxEnvironment -> FrameDiagnosticPage.LinuxEnvironment
     AppRoute.SharedFolders -> FrameDiagnosticPage.SharedFolders
     AppRoute.Workspace -> FrameDiagnosticPage.Workspace
+    AppRoute.SessionWorkbench -> FrameDiagnosticPage.Workspace
     is AppRoute.LinuxFiles -> FrameDiagnosticPage.LinuxFiles
     AppRoute.ModelProviders -> FrameDiagnosticPage.ModelProviders
     AppRoute.McpServers -> FrameDiagnosticPage.McpServers
     is AppRoute.McpServerDetail -> FrameDiagnosticPage.McpServerDetail
+    AppRoute.McpServerHost -> FrameDiagnosticPage.McpServers
+    AppRoute.McpServerCalls -> FrameDiagnosticPage.McpServers
     is AppRoute.ModelProviderDetail -> FrameDiagnosticPage.ModelProviderDetail
     is AppRoute.ModelProviderAuthMethod -> FrameDiagnosticPage.ModelProviderAuthMethod
     is AppRoute.ModelProviderNew -> FrameDiagnosticPage.ModelProviderNew

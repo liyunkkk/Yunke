@@ -32,6 +32,7 @@ import io.github.mangi.eta.data.db.ProviderEntity
 import io.github.mangi.eta.data.db.ProviderModelEntity
 import io.github.mangi.eta.data.db.ProviderWithModelsSeed
 import io.github.mangi.eta.data.db.SkillRegistryEntity
+import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.model.AssistantPrompt
 import java.io.File
 import java.io.InputStream
@@ -65,6 +66,18 @@ internal data class EtaBackupDocument(
     val folders: List<ConversationFolderEntity> = emptyList(),
     val memoryMd: String = "",
     val assistantMemories: Map<String, String> = emptyMap(),
+    /**
+     * Mind 卷（FOCUS/RAPPORT/briefs/墓碑），按助手隔离；MEMORY 卷不重复存，走 assistantMemories。
+     * null = 旧备份无此字段，导入时保留现有卷；非 null（含空 map）为全量替换。
+     * 不升 SCHEMA_VERSION：旧版靠 ignoreUnknownKeys 忽略，恢复时丢 Mind 卷。
+     */
+    val assistantMindVolumes: Map<String, Map<String, String>>? = null,
+    /**
+     * Mind 脉搏水位线与墓碑表（阶段 2a）；null = 旧备份无此字段，导入时保留现有行，
+     * 避免恢复后脉搏把已处理信号重新学一遍。
+     */
+    val mindPulseWatermarks: List<io.github.mangi.eta.data.db.MindPulseWatermarkEntity>? = null,
+    val mindTombstones: List<io.github.mangi.eta.data.db.MindTombstoneEntity>? = null,
     val assistants: AssistantBackupSnapshot? = null,
     val assistantAvatars: Map<String, String> = emptyMap(),
     val skillRegistry: List<SkillRegistryEntity> = emptyList(),
@@ -556,6 +569,9 @@ internal object EtaBackupRepository {
             folders = conversations.folders(),
             memoryMd = AgentMemoryRepository.snapshot(AssistantPrompt.DEFAULT_ID).content,
             assistantMemories = AgentMemoryRepository.exportAll(),
+            assistantMindVolumes = MindVaultRepository.exportAll(),
+            mindPulseWatermarks = database.mindPulseDao().allWatermarks(),
+            mindTombstones = database.mindPulseDao().allTombstones(),
             assistants = if (AssistantRepository.isReady()) AssistantRepository.exportSnapshot() else null,
             assistantAvatars = if (AssistantRepository.isReady()) encodeFiles(AssistantRepository.exportAvatars()) else emptyMap(),
             skillRegistry = database.skillDao().registryEntries(),
@@ -627,6 +643,19 @@ internal object EtaBackupRepository {
             }
         }
         AgentMemoryRepository.importAll(document.assistantMemories, document.memoryMd)
+        document.assistantMindVolumes?.let { MindVaultRepository.importAll(it) }
+        if (document.mindPulseWatermarks != null || document.mindTombstones != null) {
+            database.withTransaction {
+                document.mindPulseWatermarks?.let { rows ->
+                    database.mindPulseDao().deleteAllWatermarks()
+                    if (rows.isNotEmpty()) database.mindPulseDao().upsertWatermarks(rows)
+                }
+                document.mindTombstones?.let { rows ->
+                    database.mindPulseDao().deleteAllTombstones()
+                    if (rows.isNotEmpty()) database.mindPulseDao().upsertTombstones(rows)
+                }
+            }
+        }
         if (document.schemaVersion >= 2) {
             if (AssistantRepository.isReady()) {
                 document.assistants?.let(AssistantRepository::importSnapshot)
@@ -725,6 +754,10 @@ internal object EtaBackupRepository {
         val modelIds = document.providers.flatMap { it.models }.map { it.id }
         require(modelIds.size == modelIds.toSet().size && modelIds.none(String::isBlank)) { "模型 ID 无效或重复" }
         require(document.providers.all { provider -> provider.models.all { it.providerId == provider.provider.id } }) { "模型提供商引用无效" }
+        require(document.providers.flatMap { it.models }.all { model ->
+            (model.maxOutputTokens == null || model.maxOutputTokens > 0) &&
+                (model.maxOutputTokensOverride == null || model.maxOutputTokensOverride > 0)
+        }) { "模型最大输出长度无效" }
         require(document.messages.map { it.id }.distinct().size == document.messages.size) { "消息 ID 重复" }
         val providerIds = document.providers.map { it.provider.id }
         if (providerIds.size != providerIds.toSet().size || providerIds.any(String::isBlank)) {
@@ -747,6 +780,42 @@ internal object EtaBackupRepository {
             }
         }
         document.assistantMemories.keys.forEach { io.github.mangi.eta.data.model.AssistantStorage.id(it) }
+        document.mindPulseWatermarks?.let { rows ->
+            require(rows.size <= 100_000) { "Mind 脉搏水位线数量超过限制" }
+            require(rows.all {
+                it.assistantId.isNotBlank() && it.conversationId.isNotBlank() &&
+                    it.lastMessageId.isNotBlank()
+            }) { "Mind 脉搏水位线存在无效行" }
+        }
+        document.mindTombstones?.let { rows ->
+            require(rows.size <= 100_000) { "Mind 墓碑数量超过限制" }
+            require(rows.all {
+                it.assistantId.isNotBlank() && it.fingerprint.isNotBlank()
+            }) { "Mind 墓碑存在无效行" }
+        }
+        document.assistantMindVolumes?.let { volumes ->
+            require(volumes.size <= 1_000) { "Mind 卷助手数量超过限制" }
+            var mindBytes = 0L
+            volumes.forEach { (assistantId, files) ->
+                io.github.mangi.eta.data.model.AssistantStorage.id(assistantId)
+                require(files.size <= 67) { "Mind 卷文件过多" }
+                files.forEach { (key, content) ->
+                    val limit = when {
+                        key == "focus" -> 128 * 1024
+                        key == "rapport" -> 64 * 1024
+                        key == "tombstones" -> 256 * 1024
+                        key.startsWith("briefs/") &&
+                            MindVaultRepository.isValidBriefSlug(key.removePrefix("briefs/")) ->
+                            MindVaultRepository.MAX_BRIEF_BYTES
+                        else -> throw EtaBackupException("Mind 备份存在未知条目：$key")
+                    }
+                    val bytes = content.toByteArray(Charsets.UTF_8).size
+                    require(bytes <= limit) { "Mind 卷文件超过限制：$key" }
+                    mindBytes += bytes
+                    require(mindBytes <= 8L * 1024 * 1024) { "Mind 卷总量超过限制" }
+                }
+            }
+        }
         BackupSubAgentConfig.validateExternalPreferences(document.agentPreferences, ConversationSubAgentPreferences())
         val mcpIds = document.mcpServers.map { it.id }
         if (mcpIds.size != mcpIds.toSet().size || mcpIds.any(String::isBlank)) {

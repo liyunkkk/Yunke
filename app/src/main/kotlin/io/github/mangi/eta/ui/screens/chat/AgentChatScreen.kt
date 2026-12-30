@@ -75,6 +75,7 @@ internal fun AgentChatScreen(
             onModelSelected = { providerId, modelId -> onAction(AgentChatAction.ModelSelected(modelId, providerId)) },
             onSubmit = { text -> onAction(AgentChatAction.SubmitMessage(text)) },
             onStop = { onAction(AgentChatAction.StopRun) },
+            onSlashCommand = { onAction(AgentChatAction.SlashCommand(it)) },
             onContinue = { onAction(AgentChatAction.ContinueRun) },
             onAbortPausedRun = { onAction(AgentChatAction.AbortPausedRun) },
             onAttachImage = { uri -> onAction(AgentChatAction.ImageAttached(uri)) },

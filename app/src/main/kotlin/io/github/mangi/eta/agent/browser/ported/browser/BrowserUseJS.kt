@@ -163,6 +163,14 @@ object BrowserUseJS {
 
     // -- Scroll --
 
+    /**
+     * Instant synchronous scroll (039a1356): `behavior: 'instant'` defeats
+     * CSS `scroll-behavior: smooth`, which otherwise leaves the page still
+     * animating when the next snapshot/screenshot is taken. Falls back to
+     * the largest inner scroll container when the window itself does not
+     * move, and reports before/after so the caller can decide whether a
+     * native-gesture fallback is still needed.
+     */
     fun scroll(direction: ScrollDirection, amount: Int, selector: String?): String {
         val pixels = if (direction == ScrollDirection.DOWN) amount else -amount
         val dir = direction.value
@@ -175,12 +183,13 @@ object BrowserUseJS {
                 if (targetSelector) {
                     target = document.querySelector(targetSelector);
                     if (!target) return JSON.stringify({error: 'Element not found: ' + targetSelector});
+                    scrolledElement = targetSelector;
                 } else {
                     var beforeY = window.scrollY;
-                    window.scrollBy(0, $pixels);
+                    window.scrollBy({top: $pixels, behavior: 'instant'});
                     if (window.scrollY !== beforeY) {
                         var sh = document.documentElement.scrollHeight || document.body.scrollHeight;
-                        return JSON.stringify({scrolled: true, element: 'window', direction: '$dir', amount: $amount, scrollY: window.scrollY, scrollHeight: sh, viewportHeight: window.innerHeight});
+                        return JSON.stringify({scrolled: true, moved: true, element: 'window', direction: '$dir', amount: $amount, before: beforeY, after: window.scrollY, scrollY: window.scrollY, scrollHeight: sh, viewportHeight: window.innerHeight});
                     }
                     var best = null;
                     var bestArea = 0;
@@ -201,15 +210,19 @@ object BrowserUseJS {
                     walk(document.body, 0);
                     if (best) { target = best; scrolledElement = best.tagName.toLowerCase(); }
                     else {
+                        var beforeDoc = document.documentElement.scrollTop;
                         document.documentElement.scrollTop += $pixels;
-                        return JSON.stringify({scrolled: true, element: 'document.documentElement', direction: '$dir', amount: $amount, scrollY: document.documentElement.scrollTop});
+                        var afterDoc = document.documentElement.scrollTop;
+                        return JSON.stringify({scrolled: afterDoc !== beforeDoc, moved: afterDoc !== beforeDoc, element: 'document.documentElement', direction: '$dir', amount: $amount, before: beforeDoc, after: afterDoc, scrollY: afterDoc});
                     }
                 }
                 if (target) {
-                    target.scrollBy(0, $pixels);
-                    return JSON.stringify({scrolled: true, element: scrolledElement, direction: '$dir', amount: $amount, scrollTop: target.scrollTop, scrollHeight: target.scrollHeight, clientHeight: target.clientHeight});
+                    var beforeTop = target.scrollTop;
+                    target.scrollBy({top: $pixels, behavior: 'instant'});
+                    var afterTop = target.scrollTop;
+                    return JSON.stringify({scrolled: afterTop !== beforeTop, moved: afterTop !== beforeTop, element: scrolledElement, direction: '$dir', amount: $amount, before: beforeTop, after: afterTop, scrollTop: afterTop, scrollHeight: target.scrollHeight, clientHeight: target.clientHeight});
                 }
-                return JSON.stringify({scrolled: false, error: 'No scrollable target found'});
+                return JSON.stringify({scrolled: false, moved: false, error: 'No scrollable target found'});
             })()
         """.trimIndent()
     }

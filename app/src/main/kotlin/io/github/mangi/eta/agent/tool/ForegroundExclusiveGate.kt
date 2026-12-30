@@ -58,5 +58,8 @@ internal object ForegroundExclusiveGate {
         lock.withLock { ownerRunId = null }
     }
 
+    /** 当前持有前台操作权的运行；Eta MCP 服务的外部会话据此判断空闲释放与状态通知。 */
+    fun ownerRunId(): String? = lock.withLock { ownerRunId }
+
     internal fun ownerForTests(): String? = lock.withLock { ownerRunId }
 }

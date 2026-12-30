@@ -156,6 +156,9 @@ internal object AgentModelClient {
             interactiveModeEnabled = interactiveModeEnabled,
             scheduledTaskTools = scheduledTaskToolsAvailable,
             extraSystemContext = extraSystemContext,
+            appFunctionsAvailable = initialCapabilities.appFunctionsAvailable &&
+                !initialCapabilities.appFunctionProviders.isNullOrEmpty() &&
+                (config.deviceDirectTools || config.deviceSensitiveActionTools),
         )
         val systemCount = AgentPromptBuilder.buildSystemMessages(
             config,
@@ -167,11 +170,15 @@ internal object AgentModelClient {
             interactiveModeEnabled = interactiveModeEnabled,
             scheduledTaskTools = scheduledTaskToolsAvailable,
             extraSystemContext = extraSystemContext,
+            appFunctionsAvailable = initialCapabilities.appFunctionsAvailable &&
+                !initialCapabilities.appFunctionProviders.isNullOrEmpty() &&
+                (config.deviceDirectTools || config.deviceSensitiveActionTools),
         ).length()
         var transcriptStartIndex = messages.length()
         fun toolsFor(
             capabilities: AgentToolCapabilities,
             memoryEnabled: Boolean = memoryContext.enabled,
+            mindEnabled: Boolean = memoryContext.mindEnabled,
         ): JSONArray {
             val tools = AgentToolCatalog.build(
                 terminalTools = config.terminalTools,
@@ -182,6 +189,7 @@ internal object AgentModelClient {
                 skillGitHubDiscovery = true,
                 skillGitHubInstall = true,
                 memoryTools = memoryEnabled,
+                mindTools = mindEnabled,
                 disabledTools = Prefs.disabledTools(),
                 capabilities = capabilities,
             )
@@ -245,12 +253,15 @@ internal object AgentModelClient {
                     interactiveModeEnabled = interactiveModeEnabled,
                     scheduledTaskTools = scheduledTaskToolsAvailable,
                     extraSystemContext = extraSystemContext,
+                    appFunctionsAvailable = capabilities.appFunctionsAvailable &&
+                        !capabilities.appFunctionProviders.isNullOrEmpty() &&
+                        (config.deviceDirectTools || config.deviceSensitiveActionTools),
                 )
                 for (index in 0 until systemMessages.length()) {
                     messages.put(index, systemMessages.getJSONObject(index))
                 }
                 promptRootAvailable = capabilities.rootAvailable
-                toolsFor(capabilities, nextMemoryContext.enabled)
+                toolsFor(capabilities, nextMemoryContext.enabled, nextMemoryContext.mindEnabled)
             },
         )
         val result = try {
@@ -342,6 +353,7 @@ internal object AgentModelClient {
         val model: String,
         val modelDisplayName: String = "",
         val contextWindow: Int? = null,
+        val maxOutputTokens: Int? = null,
         val summaryOutputLimit: Int? = null,
         val systemPrompt: String,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,

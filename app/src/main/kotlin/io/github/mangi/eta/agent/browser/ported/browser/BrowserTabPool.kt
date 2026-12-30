@@ -108,6 +108,14 @@ class BrowserTabPool(
          * it falls back to the least-recently-active tab.
          */
         private const val IMPLICIT_TAB_WAIT_MS = 20_000L
+
+        /**
+         * Hot retention (039a1356, adapted): pause an idle tab's off-screen
+         * WebView after this long instead of destroying it, so the next
+         * turn reuses the warm page. Merged with the existing idle
+         * eviction, which still destroys the tab at [idleTimeoutMs].
+         */
+        private const val HOT_PAUSE_MS = 90_000L
         private const val IMPLICIT_TAB_WAIT_POLL_MS = 250L
     }
 
@@ -154,6 +162,8 @@ class BrowserTabPool(
          * since it's transient scheduling state, not tab identity.
          */
         var inUseGraceJob: Job? = null,
+        /** Pending hot-retention pause; cancelled by any new action/UI use. */
+        var hotPauseJob: Job? = null,
     )
 
     private val _tabs = MutableStateFlow<List<Tab>>(emptyList())
@@ -164,6 +174,44 @@ class BrowserTabPool(
 
     /** Whether any tab is currently executing an agent action. */
     val isAgentBusy: Boolean get() = _tabs.value.any { it.inUse }
+
+    /**
+     * User takeover state for this pool, mirrored onto every tab manager so
+     * deep links the user taps themselves are not blocked as agent
+     * navigation, and hot-retention never pauses a page the user is viewing.
+     */
+    @Volatile private var userControlling: Boolean = false
+
+    fun setUserControlling(controlling: Boolean) {
+        userControlling = controlling
+        _tabs.value.forEach { tab ->
+            tab.manager.userControlling = controlling
+            if (controlling) {
+                tab.hotPauseJob?.cancel()
+                tab.hotPauseJob = null
+                tab.manager.resumeOffscreen()
+            }
+        }
+    }
+
+    /** (Re)arm the hot-retention pause for [tab] after an agent action. */
+    private fun armHotPause(tab: Tab) {
+        tab.hotPauseJob?.cancel()
+        if (userControlling || researchMode) {
+            tab.hotPauseJob = null
+            return
+        }
+        tab.hotPauseJob = evictionScope.launch {
+            delay(HOT_PAUSE_MS)
+            withContext(Dispatchers.Main) {
+                tab.hotPauseJob = null
+                if (!tab.inUse && !userControlling &&
+                    _tabs.value.any { it.manager === tab.manager }) {
+                    tab.manager.pauseOffscreen()
+                }
+            }
+        }
+    }
 
     /** Currently selected tab's manager, or the first tab's if none selected — mirrors iOS activeManager. */
     val activeManager: BrowserUseManager?
@@ -817,6 +865,8 @@ class BrowserTabPool(
                 else if (researchMode) "Child browser tab is busy; wait for the current call to finish"
                 else "This conversation already has 3 tabs in use. Close one with close_tab. Tab ids are only 0, 1 and 2.",
             )
+        tab.hotPauseJob?.cancel()
+        tab.hotPauseJob = null
         return try {
             val result = tab.manager.execute(input)
             // [T-android-js-dialogs-256] If this tab's page tried to open an
@@ -830,13 +880,17 @@ class BrowserTabPool(
             val withDialogs = tab.manager.drainInterceptedDialogReport()
                 ?.let { result.copy(text = it + result.text) }
                 ?: result
+            // Blocked deep links / popups are reported the same way, once.
+            val withNavigation = tab.manager.drainInterceptedNavigationReport()
+                ?.let { withDialogs.copy(text = it + withDialogs.text) }
+                ?: withDialogs
             // [T-android-browser-result-tab-id] Stamp the VERIFIED tab id — the
             // id of the tab we actually acquired and dispatched on, NOT the
             // global selectedTabId, which the fan-out branch in acquireTab
             // overwrites mid-flight when it spawns a fresh tab for a concurrent
             // navigate. Without this the agent had to guess tab_id for its
             // follow-up reads/scrolls and routinely picked the wrong tab.
-            stampTabId(withDialogs.copy(pageURL = tab.manager.currentURL.value), tab.id)
+            stampTabId(withNavigation.copy(pageURL = tab.manager.currentURL.value), tab.id)
         } finally {
             tab.lastActivityDate = Date()
             if (implicitTab && _tabs.value.any { it.manager === tab.manager }) {
@@ -860,6 +914,7 @@ class BrowserTabPool(
                 tab.inUseGraceJob = null
                 tab.inUse = false
             }
+            armHotPause(tab)
             updateTabs()
             saveState()
         }
@@ -987,6 +1042,7 @@ class BrowserTabPool(
         manager.applyViewport(vpW, vpH)
 
         // Setup window.open / close handlers
+        manager.userControlling = userControlling
         manager.onNewWindow = { resultMsg -> handleNewWindow(resultMsg) }
         manager.onCloseWindow = { handleCloseWindow(manager) }
         manager.onRendererGone = { handleRendererGone(manager) }
@@ -1094,6 +1150,7 @@ class BrowserTabPool(
         }
         val (vpW, vpH) = resolvedViewportSize()
         manager.applyViewport(vpW, vpH)
+        manager.userControlling = userControlling
         manager.onNewWindow = { msg -> handleNewWindow(msg) }
         manager.onCloseWindow = { handleCloseWindow(manager) }
         manager.onRendererGone = { handleRendererGone(manager) }
@@ -1142,9 +1199,11 @@ class BrowserTabPool(
 
     /** Select a tab by ID (user tapped on tab chip). */
     fun selectTab(id: Int) {
-        if (_tabs.value.any { it.id == id }) {
-            _selectedTabId.value = id
-        }
+        val tab = _tabs.value.firstOrNull { it.id == id } ?: return
+        _selectedTabId.value = id
+        tab.hotPauseJob?.cancel()
+        tab.hotPauseJob = null
+        tab.manager.resumeOffscreen()
     }
 
     /** Create a new tab from the UI (user tapped + button). */
@@ -1226,6 +1285,9 @@ class BrowserTabPool(
         val currentTabs = _tabs.value.toMutableList()
         val existing = currentTabs.firstOrNull()
         if (existing != null) {
+            existing.hotPauseJob?.cancel()
+            existing.hotPauseJob = null
+            existing.manager.resumeOffscreen()
             if (_selectedTabId.value != existing.id &&
                 currentTabs.none { it.id == _selectedTabId.value }) {
                 _selectedTabId.value = existing.id
@@ -1264,7 +1326,9 @@ class BrowserTabPool(
         evictionScope.cancel()
         if (researchMode) childDownloads.close()
         downloadScope.cancel()
-        _tabs.value.forEach { it.inUseGraceJob?.cancel(); it.manager.destroy() }
+        _tabs.value.forEach {
+            it.inUseGraceJob?.cancel(); it.hotPauseJob?.cancel(); it.manager.destroy()
+        }
         _tabs.value = emptyList()
     }
 
@@ -1287,6 +1351,7 @@ class BrowserTabPool(
             val url = tab.manager.currentURL.value
             if (url.isNotEmpty()) savedURLs[tab.id] = url
             currentTabs.remove(tab)
+            tab.hotPauseJob?.cancel()
             tab.manager.destroy()
             Log.i(TAG, "Evicted idle tab ${tab.id}")
         }

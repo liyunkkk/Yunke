@@ -4,7 +4,6 @@ import kotlinx.serialization.Serializable
 
 internal object AssistantDefaults {
     val ENABLED_SKILL_IDS: List<String> = listOf(
-        "self-improving-agent",
         "skill-creator",
         "skill-installer",
     )

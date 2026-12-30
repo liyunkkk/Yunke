@@ -10,6 +10,10 @@ internal data class AgentMemoryContext(
     val coreTruncated: Boolean,
     val headingIndex: String,
     val coreBudgetChars: Int,
+    /** Mind 总开关（且助手记忆开启）时为 true；关闭时零注入、工具不进目录。 */
+    val mindEnabled: Boolean = false,
+    /** Mind 卷索引（有界，见 MindVaultRepository.MAX_PROMPT_INDEX_CHARS）。 */
+    val mindIndex: String = "",
 ) {
     companion object {
         val DISABLED = AgentMemoryContext(
@@ -25,7 +29,11 @@ internal data class AgentMemoryContext(
 }
 
 internal object AgentMemoryContextBuilder {
-    fun empty(contextWindow: Int?): AgentMemoryContext = build(
+    fun empty(
+        contextWindow: Int?,
+        mindEnabled: Boolean = false,
+        mindIndex: String = "",
+    ): AgentMemoryContext = build(
         snapshot = AgentMemorySnapshot(
             content = "",
             revision = EMPTY_SHA256,
@@ -33,11 +41,15 @@ internal object AgentMemoryContextBuilder {
             lineCount = 0,
         ),
         contextWindow = contextWindow,
+        mindEnabled = mindEnabled,
+        mindIndex = mindIndex,
     )
 
     fun build(
         snapshot: AgentMemorySnapshot,
         contextWindow: Int?,
+        mindEnabled: Boolean = false,
+        mindIndex: String = "",
     ): AgentMemoryContext {
         val coreBudget = coreBudgetChars(contextWindow)
         val core = extractCore(snapshot.content)
@@ -53,6 +65,8 @@ internal object AgentMemoryContextBuilder {
             coreTruncated = core.length > coreBudget,
             headingIndex = headings,
             coreBudgetChars = coreBudget,
+            mindEnabled = mindEnabled,
+            mindIndex = if (mindEnabled) mindIndex else "",
         )
     }
 

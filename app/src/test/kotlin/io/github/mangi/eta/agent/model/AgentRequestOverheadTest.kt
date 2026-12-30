@@ -22,16 +22,20 @@ class AgentRequestOverheadTest {
         assertTrue(withHosted > withoutHosted)
     }
 
-    @Test fun anthropicPreviewUsesFinalCustomSystemAndToolsNotUnsentDefaults() {
-        val c = modelConfig(false, false).copy(
+    @Test fun anthropicPreviewIgnoresProtectedCustomSystemAndTools() {
+        val base = modelConfig(false, false).copy(
             providerType = io.github.mangi.eta.data.model.ProviderTypes.ANTHROPIC,
+        )
+        val c = base.copy(
             customBody = listOf(
                 io.github.mangi.eta.data.model.CustomBody("system", kotlinx.serialization.json.JsonPrimitive("replacement")),
                 io.github.mangi.eta.data.model.CustomBody("tools", kotlinx.serialization.json.JsonArray(emptyList())),
             ))
         var preview = 0
+        var basePreview = 0
+        AgentRequestOverhead.estimate(base, onProtocolPreview = { basePreview = it })
         val silent = AgentRequestOverhead.estimate(c, onProtocolPreview = { preview = it })
-        org.junit.Assert.assertEquals(AgentContextBudget.countTokens("replacement"), preview)
+        org.junit.Assert.assertEquals(basePreview, preview)
         org.junit.Assert.assertEquals(AgentRequestOverhead.estimate(c), silent)
         assertTrue(silent > preview)
     }

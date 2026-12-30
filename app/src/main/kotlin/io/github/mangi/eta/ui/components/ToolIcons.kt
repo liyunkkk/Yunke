@@ -84,6 +84,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "get_current_context" -> Icons.Rounded.Smartphone
     "open_app", "launch_app" -> Icons.Rounded.Apps
     "open_uri" -> Icons.AutoMirrored.Rounded.OpenInNew
+    "app_functions" -> Icons.Rounded.Extension
     "browser_use", "网页浏览" -> Icons.Rounded.Language
     "web_search", "web_search_call", "网页搜索" -> Icons.Rounded.TravelExplore
     "browser_read", "fetch_url" -> Icons.AutoMirrored.Rounded.MenuBook
@@ -95,7 +96,8 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "image_generation", "image_generation_call", "generate_image", "图像生成" -> Icons.Rounded.Image
     "mcp_call", "MCP 工具" -> Icons.Rounded.Extension
     "delegate_task", "get_task_result", "cancel_task", "continue_task", "manage_agent_workspace" -> SubAgents
-    "memory_get", "memory_write" -> Icons.Rounded.Psychology
+    "memory_get", "memory_write", "mind_read", "mind_update", "mind_write_brief", "mind_forget" ->
+        Icons.Rounded.Psychology
     "press_key" -> Icons.Rounded.KeyboardCommandKey
     "open_system_panel" -> Icons.Rounded.WebAsset
     "read_image" -> Icons.Rounded.Image
@@ -135,6 +137,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "search_call_history" -> Icons.Rounded.Phone
     "ask_user", "search_messages" -> Icons.Rounded.ChatBubble
     "todowrite" -> Icons.Rounded.Checklist
+    "present_files" -> Icons.Rounded.Description
     "search_media", "search_qq_chat_images", "search_wechat_chat_images" ->
         Icons.Rounded.Image
     "search_audio" -> Icons.Rounded.MusicNote

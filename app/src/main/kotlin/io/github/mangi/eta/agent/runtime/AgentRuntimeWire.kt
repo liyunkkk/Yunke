@@ -199,6 +199,7 @@ internal object AgentRuntimeWire {
     private const val KEY_MODEL = "model"
     private const val KEY_MODEL_DISPLAY_NAME = "model_display_name"
     private const val KEY_CONTEXT_WINDOW = "context_window"
+    private const val KEY_MAX_OUTPUT_TOKENS = "max_output_tokens"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
     private const val KEY_ANTHROPIC_VERSION = "anthropic_version"
     private const val KEY_OPENAI_ENDPOINT_MODE = "openai_endpoint_mode"
@@ -420,6 +421,7 @@ internal object AgentRuntimeWire {
         putString(KEY_MODEL_DISPLAY_NAME, request.config.modelDisplayName)
         putString("error_reconnect_policy", request.config.errorReconnectPolicy)
         request.config.contextWindow?.let { putInt(KEY_CONTEXT_WINDOW, it) }
+        request.config.maxOutputTokens?.let { putInt(KEY_MAX_OUTPUT_TOKENS, it) }
         putString(KEY_SYSTEM_PROMPT, request.config.systemPrompt)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
         putString(KEY_OPENAI_ENDPOINT_MODE, request.config.openAiEndpointMode)
@@ -540,6 +542,7 @@ internal object AgentRuntimeWire {
                 modelDisplayName = bundle.getString(KEY_MODEL_DISPLAY_NAME).orEmpty(),
                 errorReconnectPolicy = bundle.getString("error_reconnect_policy") ?: "none",
                 contextWindow = bundle.optionalInt(KEY_CONTEXT_WINDOW),
+                maxOutputTokens = bundle.optionalInt(KEY_MAX_OUTPUT_TOKENS),
                 systemPrompt = bundle.getString(KEY_SYSTEM_PROMPT).orEmpty(),
                 anthropicVersion = bundle.getString(KEY_ANTHROPIC_VERSION).orEmpty()
                     .ifBlank { io.github.mangi.eta.data.model.AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },

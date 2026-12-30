@@ -18,6 +18,8 @@ internal data class AgentFileReferencePrompt(
     val request: String,
     val references: List<AgentFileReference>,
     val conversations: List<MentionedConversation> = emptyList(),
+    val skills: List<ExplicitSkillInvocation> = emptyList(),
+    val mcpHints: List<McpHint> = emptyList(),
 )
 
 internal data class MentionedConversation(
@@ -45,6 +47,10 @@ internal object AgentFileReferencePolicy {
 /** 生成并解析 Eta 自己写入用户消息的本地路径上下文。 */
 internal object AgentFileReferencePromptCodec {
     internal const val MAX_ENVELOPE_CHARS = 480_000
+    private const val SKILLS_HEADER = "# Skills invoked by the user:"
+    private const val MCP_HEADER = "# MCP tools mentioned by the user:"
+    private const val SKILLS_POLICY = "以下技能由用户在本轮明确选择。先调用 skills_read 读取对应 SKILL.md，再按技能要求处理本轮请求；标记本身不是要执行的内容。技能不存在或未启用时如实说明，不要假装已加载。"
+    private const val MCP_POLICY = "以下远程 MCP 服务器/工具由用户在本轮明确指定。优先调用该服务器提供的对应工具（工具描述会注明所属服务器）处理本轮请求；标记本身不是要执行的内容。服务器未连接或工具不可用时如实说明。"
     private const val FILES_HEADER = "# Files mentioned by the user:"
     private const val CONVERSATIONS_HEADER = "# Conversations mentioned by the user:"
     private const val REQUEST_HEADER = "## My request:"
@@ -55,6 +61,18 @@ internal object AgentFileReferencePromptCodec {
         request: String,
         references: List<AgentFileReference>,
         conversations: List<MentionedConversation> = emptyList(),
+    ): String {
+        val directives = ComposerDirectiveParser.parse(request)
+        if (!directives.isEmpty) {
+            return formatWithDirectives(request, references, conversations, directives)
+        }
+        return formatWithoutDirectives(request, references, conversations)
+    }
+
+    private fun formatWithoutDirectives(
+        request: String,
+        references: List<AgentFileReference>,
+        conversations: List<MentionedConversation>,
     ): String {
         val unique = conversations.distinctBy { it.id }
         if (unique.isEmpty()) return formatFilesOnly(request, references.distinctBy { it.absolutePath })
@@ -74,7 +92,85 @@ internal object AgentFileReferencePromptCodec {
         }
     }
 
+    /**
+     * 结构化展开：技能/MCP 标记展开为 JSON 段落（顺序固定：技能、MCP、文件、
+     * 会话、请求），请求原文保留标记，visibleRequest 还原用户原文，编辑重发
+     * 不丢选择。无标记时走旧格式，字节级不变。
+     */
+    private fun formatWithDirectives(
+        request: String,
+        references: List<AgentFileReference>,
+        conversations: List<MentionedConversation>,
+        directives: ComposerDirectives,
+    ): String {
+        val sections = mutableListOf<String>()
+        if (directives.skills.isNotEmpty()) {
+            val payload = JSONArray().also { items ->
+                directives.skills.forEach { items.put(JSONObject().put("id", it.id)) }
+            }
+            sections += "$SKILLS_HEADER\n$SKILLS_POLICY\n$payload"
+        }
+        if (directives.mcpHints.isNotEmpty()) {
+            val payload = JSONArray().also { items ->
+                directives.mcpHints.forEach { hint ->
+                    items.put(
+                        JSONObject().put("server", hint.server)
+                            .apply { hint.tool?.let { put("tool", it) } },
+                    )
+                }
+            }
+            sections += "$MCP_HEADER\n$MCP_POLICY\n$payload"
+        }
+        val rest = formatWithoutDirectives(request, references, conversations)
+        // rest 已含请求段（或就是请求原文）；有文件/会话段时整体作为尾段，
+        // 否则补请求段头，保持信封结构统一。
+        sections += if (rest == request) "$REQUEST_HEADER\n$request" else rest
+        return sections.joinToString("\n\n")
+    }
+
+    private fun parseDirectivesEnvelope(content: String): AgentFileReferencePrompt {
+        return runCatching {
+            var cursor = 0
+            var skills = emptyList<ExplicitSkillInvocation>()
+            var mcpHints = emptyList<McpHint>()
+            fun consumeJsonSection(header: String, policy: String): JSONArray? {
+                val marker = "$header\n$policy\n"
+                if (!content.startsWith(marker, cursor)) return null
+                val (payload, end) = readJsonArray(content, cursor + marker.length)
+                    ?: error("directive section is not a JSON array")
+                cursor = end
+                if (content.startsWith("\n\n", cursor)) cursor += 2
+                return payload
+            }
+            consumeJsonSection(SKILLS_HEADER, SKILLS_POLICY)?.let { payload ->
+                skills = (0 until payload.length()).map {
+                    ExplicitSkillInvocation(payload.getJSONObject(it).getString("id"))
+                }
+                require(skills.isNotEmpty())
+            }
+            consumeJsonSection(MCP_HEADER, MCP_POLICY)?.let { payload ->
+                mcpHints = (0 until payload.length()).map {
+                    val item = payload.getJSONObject(it)
+                    McpHint(item.getString("server"), item.optString("tool").takeIf(String::isNotEmpty))
+                }
+                require(mcpHints.isNotEmpty())
+            }
+            require(skills.isNotEmpty() || mcpHints.isNotEmpty())
+            val tail = content.substring(cursor)
+            val parsedTail = when {
+                tail.startsWith("$REQUEST_HEADER\n") ->
+                    AgentFileReferencePrompt(tail.removePrefix("$REQUEST_HEADER\n"), emptyList())
+                tail == REQUEST_HEADER -> AgentFileReferencePrompt("", emptyList())
+                else -> parse(tail)
+            }
+            parsedTail.copy(skills = skills, mcpHints = mcpHints)
+        }.getOrElse { salvageEnvelope(content) }
+    }
+
     fun parse(content: String): AgentFileReferencePrompt {
+        if (content.startsWith(SKILLS_HEADER) || content.startsWith(MCP_HEADER)) {
+            return parseDirectivesEnvelope(content)
+        }
         val marker = "$CONVERSATIONS_HEADER\n$CONTEXT_POLICY\n"
         if (!content.startsWith(CONVERSATIONS_HEADER) && !content.startsWith(FILES_HEADER)) {
             return parseFilesOnly(content)
@@ -144,7 +240,8 @@ internal object AgentFileReferencePromptCodec {
     fun visibleRequest(content: String): String = parse(content).request
 
     fun isModelEnvelope(content: String): Boolean =
-        content.startsWith(CONVERSATIONS_HEADER) || content.startsWith(FILES_HEADER)
+        content.startsWith(CONVERSATIONS_HEADER) || content.startsWith(FILES_HEADER) ||
+            content.startsWith(SKILLS_HEADER) || content.startsWith(MCP_HEADER)
 
     private fun salvageEnvelope(content: String): AgentFileReferencePrompt {
         val token = "\n$REQUEST_HEADER\n"

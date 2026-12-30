@@ -7,6 +7,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+
+
+
+
 // Compose 语义补丁只适配 Compose 1.12.0-rc01；Miuix 0.9.5-beta03 需要 Compose 1.13，默认关闭。
 // 需要时以 -Peta.composeSemanticsPatch=true 显式开启（届时补丁须先按 1.13 重写）。
 val composeSemanticsPatchEnabled = providers.gradleProperty("eta.composeSemanticsPatch").orNull == "true"
@@ -52,8 +56,8 @@ android {
         minSdk = 34
         targetSdk = 36
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2026112702
-        versionName = "5.4.4"
+        versionCode = 2026123001
+        versionName = "5.4.7"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -121,6 +125,10 @@ android {
             excludes += "META-INF/*.kotlin_module"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            // 运行期不读取的库内资源：commons-codec 的人名语音规则、仅完整 kotlin-reflect 使用的内建元数据、协程调试探针
+            excludes += "org/apache/commons/codec/language/**"
+            excludes += "kotlin/**.kotlin_builtins"
+            excludes += "DebugProbesKt.bin"
         }
     }
 
@@ -173,6 +181,7 @@ dependencies {
     implementation(libs.material.icons.extended)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.text.recognition.chinese)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.navigationevent)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

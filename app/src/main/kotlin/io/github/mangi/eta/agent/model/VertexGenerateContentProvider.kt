@@ -145,7 +145,7 @@ internal object GeminiInteractionsRequest {
         }
         RequestBodyMerge.mergeCustomBody(
             body,
-            config.customBody.filterNot {
+            CustomBodyFilter.sanitize(config.customBody).filterNot {
                 it.key in protectedFields || (purpose == ProviderRequestPurpose.COMPACTION && it.key in COMPACTION_EXTRA_BLOCKED_FIELDS)
             },
         )
@@ -184,6 +184,16 @@ internal object GeminiInteractionsRequest {
         if (requestTools.length() > 0) body.put("tools", requestTools)
 
         val generation = body.optJSONObject("generation_config") ?: JSONObject()
+        if (!generation.has("max_output_tokens") && !generation.has("maxOutputTokens")) {
+            val estimatedChars = system.length +
+                body.optJSONArray("input")?.toString().orEmpty().length +
+                requestTools.toString().length
+            MaxOutputTokens.resolve(
+                requestedMaxTokens = config.maxOutputTokens,
+                contextWindow = config.contextWindow,
+                estimatedInputChars = estimatedChars,
+            )?.let { generation.put("max_output_tokens", it) }
+        }
         config.summaryOutputLimit?.takeIf { it > 0 }?.let { generation.put("max_output_tokens", it) }
         if (purpose == ProviderRequestPurpose.COMPACTION && requestTools.length() > 0) {
             generation.put("tool_choice", "none")
@@ -208,13 +218,9 @@ internal object GeminiInteractionsRequest {
 
 internal object GeminiInteractionHistory {
     fun turns(messages: JSONArray): JSONArray {
-        val start = (0 until messages.length()).firstOrNull {
-            messages.optJSONObject(it)?.let(GeminiEphemeralState::isRunStart) == true
-        } ?: (messages.length() - 1 downTo 0).firstOrNull {
-            messages.optJSONObject(it)?.let { message ->
-                message.optString("role") == "user" && !message.optBoolean("_eta_observation")
-            } == true
-        } ?: messages.length()
+        val start = GeminiEphemeralState.findRunStartIndex(messages) {
+            GeminiEphemeralState.steps(it) != null
+        }
 
         val turns = JSONArray()
         val history = mutableListOf<String>()

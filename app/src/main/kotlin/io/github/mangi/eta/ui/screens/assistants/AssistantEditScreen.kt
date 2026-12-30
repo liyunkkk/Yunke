@@ -353,4 +353,5 @@ private fun SkillIndexEntry.toSwitcherUi(enabled: Boolean): SkillItemUi = SkillI
         if (hasAssets) add("assets")
         if (hasEvals) add("evals")
     },
+    readable = readable,
 )

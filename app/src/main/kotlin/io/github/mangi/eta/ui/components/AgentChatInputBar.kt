@@ -89,6 +89,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
@@ -117,6 +120,9 @@ import io.github.mangi.eta.agent.voice.VoiceEntryMode
 import io.github.mangi.eta.agent.voice.VoiceModeState
 import io.github.mangi.eta.agent.voice.VoiceModePhase
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.ComposerDirectiveParser
+import io.github.mangi.eta.agent.model.ComposerToken
+import io.github.mangi.eta.agent.model.ComposerTokenKind
 import io.github.mangi.eta.agent.skill.SkillCompatibilityChecker
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.data.model.GptSpeedMode
@@ -133,6 +139,8 @@ import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.liveContextUsage
 import io.github.mangi.eta.ui.model.ConversationMentionInputUi
 import io.github.mangi.eta.ui.model.SkillSlashMention
+import io.github.mangi.eta.ui.model.SlashCommandId
+import io.github.mangi.eta.ui.model.SlashCommands
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
 import kotlin.math.roundToInt
@@ -194,6 +202,8 @@ internal fun AgentChatInputBar(
     onModelSelected: (String, String) -> Unit,
     onSubmit: (String) -> Unit,
     onStop: () -> Unit,
+    /** 斜杠面板内置命令入口；null 时不展示内置命令（如悬浮窗）。 */
+    onSlashCommand: ((SlashCommandId) -> Unit)? = null,
     onContinue: () -> Unit = {},
     onAbortPausedRun: () -> Unit = {},
     isPaused: Boolean = false,
@@ -210,6 +220,8 @@ internal fun AgentChatInputBar(
     onAssistantSelected: (String) -> Unit = {},
     /** 宿主可注入自己的 FocusRequester；浮窗用它驱动输入框聚焦。 */
     focusRequester: FocusRequester = remember { FocusRequester() },
+    /** 输入框焦点变化回调：宿主据此只在输入框聚焦时处理“点击外部收起”。 */
+    onInputFocusChanged: (Boolean) -> Unit = {},
     /** 浮窗（TYPE_APPLICATION_OVERLAY + Service context）没有 Activity 窗口 token，
      *  任何 WindowDialog/Dialog.show 都会抛 BadTokenException 并杀死进程。
      *  开启后弹层全部改走 Popup 路线（挂在 overlay 自己的窗口 token 下）。 */
@@ -224,6 +236,7 @@ internal fun AgentChatInputBar(
     SideEffect { StreamPerformanceDiagnostics.record("chat.input.compose") }
     val textFieldState = draftField ?: rememberTextFieldState(initialText = input)
     var wasEditingMessage by remember { mutableStateOf(isEditingMessage) }
+    var inputFocused by remember { mutableStateOf(false) }
     val draftText = textFieldState.text.toString()
     val skillAppContext = LocalContext.current.applicationContext
     val assistantProfiles by AssistantRepository.profiles.collectAsState()
@@ -293,6 +306,7 @@ internal fun AgentChatInputBar(
         .coerceAtLeast(ListPopupDefaults.MinPopupHeight)
 
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val drawerBlocksIme = LocalConversationDrawerBlocksIme.current
     // 附件入口与工具箱面板共用同一套选择器句柄：主界面走 Compose 选择器，
@@ -324,10 +338,31 @@ internal fun AgentChatInputBar(
             .takeIf { textFieldState.selection.collapsed }
         val skillQuery = SkillSlashMention.queryAtCursor(draftText, textFieldState.selection.end)
             .takeIf { textFieldState.selection.collapsed }
-        SkillSlashMentionPanel(
+        SlashMentionPanel(
             skills = availableSkills,
             query = skillQuery?.query,
             selectedIds = SkillSlashMention.selectedIds(draftText),
+            commands = if (onSlashCommand == null || skillQuery == null) {
+                emptyList()
+            } else {
+                SlashCommands.candidates(
+                    query = skillQuery.query,
+                    isStreaming = isStreaming,
+                    canCompact = history.isNotEmpty() && !isCompressingContext,
+                    canExport = history.isNotEmpty(),
+                )
+            },
+            onCommand = { commandId ->
+                val query = skillQuery
+                if (query != null && onSlashCommand != null) {
+                    val end = textFieldState.selection.end
+                    textFieldState.edit {
+                        replace(query.start, end, "")
+                        selection = TextRange(query.start)
+                    }
+                    onSlashCommand(commandId)
+                }
+            },
             onSelect = { skill ->
                 val query = skillQuery
                 if (query != null) {
@@ -354,7 +389,58 @@ internal fun AgentChatInputBar(
                     focusRequester.requestFocus()
                 }
             },
+            onSelectFile = { path ->
+                val query = mentionQuery
+                if (query != null) {
+                    val end = textFieldState.selection.end
+                    textFieldState.edit {
+                        replace(query.start, end, "")
+                        selection = TextRange(query.start)
+                    }
+                    onAttachFilePath(path)
+                    focusRequester.requestFocus()
+                }
+            },
+            onSelectMcp = { token ->
+                val query = mentionQuery
+                if (query != null) {
+                    val end = textFieldState.selection.end
+                    textFieldState.edit {
+                        replace(query.start, end, token)
+                        selection = TextRange(query.start + token.length)
+                    }
+                    focusRequester.requestFocus()
+                }
+            },
         )
+        // 技能/MCP 胶囊：草稿标记的可视化与一键移除，与斜杠/@面板共存，
+        // 不改输入状态机；提交时标记展开为结构化段落。
+        val composerTokens = ComposerDirectiveParser.tokens(draftText)
+        AnimatedVisibility(
+            visible = composerTokens.isNotEmpty(),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(100)) + shrinkVertically(tween(160)),
+        ) {
+            ComposerTokenStrip(
+                tokens = composerTokens,
+                skillNames = availableSkills.associate { it.id to it.name },
+                onRemove = { token ->
+                    val current = textFieldState.text.toString()
+                    val start = current.indexOf(token.raw, token.start.coerceAtMost(current.length))
+                        .takeIf { it >= 0 } ?: current.indexOf(token.raw)
+                    if (start >= 0) {
+                        var end = start + token.raw.length
+                        if (end < current.length && current[end] == ' ') end += 1
+                        textFieldState.edit {
+                            replace(start, end, "")
+                            selection = TextRange(start)
+                        }
+                    }
+                },
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+
         AnimatedVisibility(
             visible = pendingFileReferences.isNotEmpty(),
             enter = fadeIn(tween(160)),
@@ -422,18 +508,21 @@ internal fun AgentChatInputBar(
             )
         }
 
-        // DSH Go 双态输入逻辑：未输入且空闲时呈单行浮动胶囊，输入文字或有附件/编辑/运行态时平滑展开为双行圆角卡片。
+        // DSH Go 双态输入逻辑：获得焦点立即展开；失焦后，普通草稿仍保留但收回单行胶囊。
+        // 附件、编辑和运行态继续强制展开，以保留其操作入口。
         val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
         val couiDark = CouiTheme.isDark
-        val isExpandedComposer = draftText.isNotEmpty() ||
-            pendingImages.isNotEmpty() ||
-            pendingFileReferences.isNotEmpty() ||
-            conversationMentions.pending.isNotEmpty() ||
-            isEditingMessage ||
-            isStreaming ||
-            isPaused ||
-            canContinueDisconnected ||
-            isCompressingContext
+        val isExpandedComposer = resolveComposerExpanded(
+            inputFocused = inputFocused,
+            hasPendingImages = pendingImages.isNotEmpty(),
+            hasPendingFileReferences = pendingFileReferences.isNotEmpty(),
+            hasPendingMentions = conversationMentions.pending.isNotEmpty(),
+            isEditingMessage = isEditingMessage,
+            isStreaming = isStreaming,
+            isPaused = isPaused,
+            canContinueDisconnected = canContinueDisconnected,
+            isCompressingContext = isCompressingContext,
+        )
         val containerCorner by animateDpAsState(
             targetValue = if (isExpandedComposer) 24.dp else 28.dp,
             animationSpec = tween(durationMillis = 160),
@@ -442,10 +531,11 @@ internal fun AgentChatInputBar(
         // COUI 下采用原生 RoundedCornerShape（Outline.Rounded），确保 HWUI 硬件阴影在四角圆滑无伪影。
         val couiInputShape = remember(containerCorner) { RoundedCornerShape(containerCorner) }
         val overlayDark = isLiquidGlassDark()
-        val softCircleTint = if (isCoui) {
-            if (couiDark) Color(0x18FFFFFF) else Color(0x0D000000)
-        } else {
-            MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+        val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current.takeUnless { overlayMode }
+        val softCircleTint = when {
+            tinted != null -> tinted.ink.copy(alpha = 0.06f)
+            isCoui -> if (couiDark) Color(0x18FFFFFF) else Color(0x0D000000)
+            else -> MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
         }
         val overlayAttachCircleModifier = if (overlayMode) {
             Modifier
@@ -482,6 +572,7 @@ internal fun AgentChatInputBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag("agent-chat-input-container")
                 .onGloballyPositioned { coordinates ->
                     inputContainerTopPx = coordinates.positionInWindow().y.roundToInt()
                 },
@@ -503,7 +594,11 @@ internal fun AgentChatInputBar(
                                 )
                             }
                             isCoui -> {
-                                val shadowTint = Color.Black.copy(alpha = if (couiDark) 0.28f else 0.10f)
+                                val shadowTint = (tinted?.chromeShadow ?: Color.Black)
+                                    .copy(alpha = if (couiDark) 0.28f else 0.10f)
+                                val inputFill = tinted?.topBarButtonBg ?: if (couiDark) Color(0xFF1E2024) else Color.White
+                                val inputBorder = tinted?.chromeHairline
+                                    ?: if (couiDark) Color(0x22FFFFFF) else Color(0x12000000)
                                 Modifier
                                     .shadow(
                                         elevation = if (couiDark) 4.dp else 2.5.dp,
@@ -514,12 +609,12 @@ internal fun AgentChatInputBar(
                                     )
                                     .clip(couiInputShape)
                                     .background(
-                                        if (couiDark) Color(0xFF1E2024) else Color.White,
+                                        inputFill,
                                         couiInputShape,
                                     )
                                     .border(
                                         width = 0.5.dp,
-                                        color = if (couiDark) Color(0x22FFFFFF) else Color(0x12000000),
+                                        color = inputBorder,
                                         shape = couiInputShape,
                                     )
                             }
@@ -535,14 +630,14 @@ internal fun AgentChatInputBar(
                                     )
                                     // Q2-A：半透明输入框底色，让浮窗 blurBehindRadius 透出来（本体与浮窗统一）。
                                     .squircleSurface(
-                                        color = MiuixTheme.colorScheme.surfaceContainer.copy(
+                                        color = tinted?.topBarButtonBg ?: MiuixTheme.colorScheme.surfaceContainer.copy(
                                             alpha = 0.35f,
                                         ),
                                         cornerRadius = containerCorner,
                                     )
                                     .squircleBorder(
                                         width = 0.5.dp,
-                                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                        color = tinted?.chromeHairline ?: MiuixTheme.colorScheme.outline.copy(alpha = 0.30f),
                                         cornerRadius = containerCorner,
                                     )
                             }
@@ -578,6 +673,11 @@ internal fun AgentChatInputBar(
                                 state = textFieldState,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .testTag("agent-chat-input-field")
+                                    .onFocusChanged {
+                                        inputFocused = it.isFocused
+                                        onInputFocusChanged(it.isFocused)
+                                    }
                                     .focusRequester(focusRequester)
                                     .focusProperties { canFocus = !drawerBlocksIme },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
@@ -595,7 +695,7 @@ internal fun AgentChatInputBar(
                                 ),
                                 lineLimits = TextFieldLineLimits.MultiLine(
                                     minHeightInLines = 1,
-                                    maxHeightInLines = 6,
+                                    maxHeightInLines = if (isExpandedComposer) 6 else 1,
                                 ),
                             )
                         }
@@ -761,6 +861,9 @@ internal fun AgentChatInputBar(
                                                     // Q1-A：浮窗未接入外部草稿（draftField == null）时，
                                                     // 提交后必须清空内部 TextFieldState，否则文字残留。
                                                     if (draftField == null) textFieldState.clearText()
+                                                    // 发送视同离开输入：清掉焦点，收起为单行胶囊。
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboard?.hide()
                                                     onSubmit(submittedText)
                                                 }
                                             }
@@ -776,8 +879,8 @@ internal fun AgentChatInputBar(
                                 val sendButtonColor by animateColorAsState(
                                     targetValue = when (sendMode) {
                                         "send", "continue" -> MiuixTheme.colorScheme.primary
-                                        "stop" -> MiuixTheme.colorScheme.onSurface
-                                        else -> MiuixTheme.colorScheme.surfaceContainerHigh
+                                        "stop" -> tinted?.accent ?: MiuixTheme.colorScheme.onSurface
+                                        else -> tinted?.ink?.copy(alpha = 0.12f) ?: MiuixTheme.colorScheme.surfaceContainerHigh
                                     },
                                     animationSpec = tween(durationMillis = 160),
                                     label = "send_button_color",
@@ -840,8 +943,8 @@ internal fun AgentChatInputBar(
                                             } else {
                                                 when (mode) {
                                                     "send", "continue" -> MiuixTheme.colorScheme.onPrimary
-                                                    "stop" -> MiuixTheme.colorScheme.surface
-                                                    else -> MiuixTheme.colorScheme.onSurfaceVariantActions
+                                                    "stop" -> tinted?.onAccent ?: MiuixTheme.colorScheme.surface
+                                                    else -> tinted?.ink?.copy(alpha = 0.38f) ?: MiuixTheme.colorScheme.onSurfaceVariantActions
                                                 }
                                             },
                                         )
@@ -1303,6 +1406,59 @@ internal fun discreteSliderIndexForTap(x: Float, width: Float, count: Int): Int 
 }
 
 
+/** 技能/MCP 胶囊条：展示草稿中的 /skill: 与 @mcp: 标记，可一键移除。 */
+@Composable
+internal fun ComposerTokenStrip(
+    tokens: List<ComposerToken>,
+    skillNames: Map<String, String>,
+    onRemove: (ComposerToken) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tokens.forEach { token ->
+            val label = when (token.kind) {
+                ComposerTokenKind.SKILL -> skillNames[token.label] ?: token.label
+                ComposerTokenKind.MCP -> token.label
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = if (token.kind == ComposerTokenKind.SKILL) "/$label" else "@$label",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .clickable { onRemove(token) }
+                        .semantics { contentDescription = "移除 $label" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(11.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * 横向跟随 Chip，竖向则避开整个输入面板；默认下拉定位只会避开 Chip 自身。
  */
@@ -1491,6 +1647,32 @@ internal fun resolveChatComposerSendMode(
     canStartNewSend -> "send"
     else -> "idle"
 }
+
+/**
+ * 双态输入框是否展开。
+ *
+ * 普通输入只由焦点决定：聚焦立即展开，失焦立即收回单行胶囊；草稿文字本身不再决定展开态。
+ * 附件、编辑、流式、暂停、断线可继续和压缩中继续强制展开，否则这些状态下的操作入口会随小态消失。
+ */
+internal fun resolveComposerExpanded(
+    inputFocused: Boolean,
+    hasPendingImages: Boolean,
+    hasPendingFileReferences: Boolean,
+    hasPendingMentions: Boolean,
+    isEditingMessage: Boolean,
+    isStreaming: Boolean,
+    isPaused: Boolean,
+    canContinueDisconnected: Boolean,
+    isCompressingContext: Boolean,
+): Boolean = inputFocused ||
+    hasPendingImages ||
+    hasPendingFileReferences ||
+    hasPendingMentions ||
+    isEditingMessage ||
+    isStreaming ||
+    isPaused ||
+    canContinueDisconnected ||
+    isCompressingContext
 
 @Composable
 private fun VoiceEntryButton(

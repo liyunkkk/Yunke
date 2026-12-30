@@ -115,6 +115,7 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "search_apps" -> R.string.tool_search_apps
     "launch_app" -> R.string.tool_launch_app
     "open_uri" -> R.string.tool_open_uri
+    "app_functions" -> R.string.tool_app_functions
     "browser_use" -> R.string.tool_browser_use
     "terminal" -> R.string.tool_terminal
     "run_command" -> R.string.tool_run_command
@@ -123,6 +124,10 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "list_directory" -> R.string.tool_list_directory
     "memory_get" -> R.string.tool_memory_get
     "memory_write" -> R.string.tool_memory_write
+    "mind_read" -> R.string.tool_mind_read
+    "mind_update" -> R.string.tool_mind_update
+    "mind_write_brief" -> R.string.tool_mind_write_brief
+    "mind_forget" -> R.string.tool_mind_forget
     "subagent" -> R.string.tool_subagent
     "subagent_profile" -> R.string.tool_subagent_profile
     "set_alarm" -> R.string.tool_set_alarm

@@ -32,7 +32,7 @@ class AgentModelPickerProjectorTest {
             id = "doubao", name = "豆包", baseUrl = "https://openspeech.bytedance.com", apiKey = "test",
         )
         val result = AgentModelPickerProjector.project(listOf(provider), "doubao", "seed-audio-1.0", speechOnly = true)
-        assertEquals(listOf("seed-tts-2.0"), result.providerGroups.single().models.map { it.modelId })
+        assertEquals(listOf("doubao-seed-tts-3.0", "seed-tts-2.0"), result.providerGroups.single().models.map { it.modelId })
         assertNull(result.selectedModel)
         assertTrue(io.github.mangi.eta.data.model.SpeechSynthesisModels.mergeCatalog(provider).any { it.modelId == "seed-audio-1.0" })
     }

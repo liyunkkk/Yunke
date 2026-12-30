@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model
 
 import org.json.JSONArray
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.delegation.SubAgentPollGuard
@@ -17,6 +18,7 @@ internal object AgentToolCatalog {
         skillGitHubDiscovery: Boolean = false,
         skillGitHubInstall: Boolean = false,
         memoryTools: Boolean = false,
+        mindTools: Boolean = false,
         imageGenTools: Boolean = false,
         capabilities: AgentToolCapabilities = AgentToolCapabilities(rootAvailable = true),
         disabledTools: Set<String> = emptySet(),
@@ -24,7 +26,13 @@ internal object AgentToolCatalog {
         filterAdvertised(capabilities.project(JSONArray().also { tools ->
             AgentQuestionToolCatalog.appendTo(tools)
             AgentTodoToolCatalog.appendTo(tools)
+            PresentFilesToolCatalog.appendTo(tools)
             AgentContextAppToolCatalog.appendTo(tools)
+            AgentContextAppToolCatalog.appendAppFunctions(
+                tools = tools,
+                allowList = deviceDirectTools,
+                allowExecute = deviceSensitiveActionTools,
+            )
             AgentSelfToolCatalog.appendTo(tools)
             AgentSpeechToolCatalog.appendTo(tools)
             AgentGestureToolCatalog.appendTo(tools)
@@ -46,6 +54,7 @@ internal object AgentToolCatalog {
                 githubInstall = skillGitHubInstall,
             )
             if (memoryTools) AgentMemoryToolCatalog.appendTo(tools)
+            if (memoryTools && mindTools) AgentMindToolCatalog.appendTo(tools)
             // 系统与一方应用操作：手电筒、音量、日历、闹钟、便签、系统开关。
             AgentPhoneToolCatalog.appendTo(tools, direct = true, reads = true, writes = true)
             if (terminalTools) {
@@ -63,7 +72,7 @@ internal object AgentToolCatalog {
 
     fun allForSwitches(): JSONArray = build(
         true, true, true, true, true,
-        skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true, imageGenTools = true,
+        skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true, mindTools = true, imageGenTools = true,
         capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true, virtualDisplay = true),
     )
 
@@ -79,7 +88,7 @@ internal object AgentToolCatalog {
             deviceDirectTools = key != Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS,
             deviceSensitiveReadTools = key != Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS,
             deviceSensitiveActionTools = key != Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
-            skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true,
+            skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true, mindTools = true,
             capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true, virtualDisplay = true),
         ))
         return (all - without).map(Prefs::canonicalToolSwitchId).toSet()

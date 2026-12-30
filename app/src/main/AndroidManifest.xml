@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 起局域网访问需单独授权；本地 MCP 服务开启局域网模式时申请 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -33,6 +35,16 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Android 16/17 AppFunctions：授予默认数字助理角色或特权时用于原生发现与执行第三方应用函数。 -->
+    <uses-permission
+        android:name="android.permission.DISCOVER_APP_FUNCTIONS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.EXECUTE_APP_FUNCTIONS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.EXECUTE_APP_FUNCTIONS_SYSTEM"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <permission
@@ -52,6 +64,9 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.app.appfunctions.AppFunctionService" />
         </intent>
     </queries>
 
@@ -271,7 +286,23 @@
 
         <service
             android:name=".agent.voice.EtaAssistantOverlayService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-triggered assistant overlay: voice or typing entry panel over the current app" />
+        </service>
+
+        <!-- 外部自动化（ShortX / Tasker / adb / 一键指令）唤起浮窗的公开入口。
+             浮窗服务本身不导出，参数白名单校验后由这里转发，避免任意应用拉起覆盖层。 -->
+        <receiver
+            android:name=".agent.voice.EtaAssistantWakeReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="io.github.mangi.eta.agent.voice.WAKE" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".agent.translation.ScreenTranslationOverlayService"
@@ -289,6 +320,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated interactive terminals, local Linux services and device automation tasks" />
+        </service>
+
+        <service
+            android:name=".agent.mcp.server.McpServerForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled local HTTP MCP server for authenticated developer tools access" />
         </service>
 
         <service
@@ -322,8 +362,17 @@
             android:grantUriPermissions="false"
             android:permission="android.permission.MANAGE_ACCESSIBILITY" />
 
+        <service
+            android:name=".agent.mind.MindPulseJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".agent.scheduler.ScheduledTaskAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".agent.mcp.server.McpServerActionReceiver"
             android:exported="false" />
 
         <receiver

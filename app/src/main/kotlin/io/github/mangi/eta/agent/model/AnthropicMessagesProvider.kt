@@ -126,21 +126,37 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
                     })
                 }
                 convertTools(tools)?.let { request.put("tools", it) }
-                RequestBodyMerge.mergeCustomBody(request, config.customBody)
+                RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
                 // Relay affinity reads native metadata, not the session-id HTTP header.
                 // Use the durable conversation identity; never generate a per-run anchor.
                 AnthropicSessionAffinity.applyDefault(request, sessionId)
                 request.remove("eta_media_reasoning")
                 request.remove(ImageRequestParameters.CONFIG_KEY) // Local image settings never enter text protocols.
+                val explicitMaxTokens = config.customBody.any { it.key == "max_tokens" }
+                val resolvedMaxTokens = if (explicitMaxTokens) {
+                    null
+                } else {
+                    val estimatedChars = systemParts.sumOf(String::length) +
+                        request.optJSONArray("messages")?.toString().orEmpty().length +
+                        tools.toString().length
+                    MaxOutputTokens.resolve(
+                        requestedMaxTokens = config.maxOutputTokens,
+                        contextWindow = config.contextWindow,
+                        estimatedInputChars = estimatedChars,
+                    )
+                }
+                resolvedMaxTokens?.let { request.put("max_tokens", it) }
                 ProviderReasoning.applyAnthropicRequest(request, config)
+                // 高思考档位会抬高默认上限，但不能突破用户/目录给出的模型上限。
+                resolvedMaxTokens?.let { limit ->
+                    if (request.optInt("max_tokens", limit) > limit) {
+                        request.put("max_tokens", limit)
+                    }
+                }
                 config.summaryOutputLimit?.let { request.put("max_tokens", it) }
-                // customBody 可以覆盖 messages；覆盖后的正文同样不得绕过配对校验。
                 AnthropicMessageSequence.validateFinalRequest(request)
                 // Apply to the merged protocol body; explicit caller cache settings win.
-                AnthropicPromptCaching.applyDefaults(
-                    request,
-                    stableSystemBlockIndex.takeUnless { config.customBody.any { it.key == "system" } },
-                )
+                AnthropicPromptCaching.applyDefaults(request, stableSystemBlockIndex)
             }
     }
 

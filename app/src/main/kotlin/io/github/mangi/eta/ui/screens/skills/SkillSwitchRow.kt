@@ -109,9 +109,9 @@ internal fun SkillSwitchRow(
                 if (showSwitch) {
                     if (showMenu) Spacer(modifier = Modifier.width(4.dp))
                     Switch(
-                        checked = skill.enabled,
+                        checked = skill.enabled && skill.readable,
                         onCheckedChange = onToggle,
-                        enabled = enabled,
+                        enabled = enabled && skill.readable,
                         modifier = Modifier.align(Alignment.CenterVertically),
                     )
                 }
@@ -183,7 +183,7 @@ private fun CouiSkillSwitchRow(
     }
     Item(
         enabled = enabled,
-        onClick = { if (showSwitch) onToggle(!skill.enabled) else onShowDescription() },
+        onClick = { if (showSwitch && skill.readable) onToggle(!skill.enabled) else onShowDescription() },
         title = {
             CouiText(
                 text = skill.name,
@@ -237,7 +237,7 @@ private fun CouiSkillSwitchRow(
             if (showSwitch) {
                 if (showMenu) Spacer(modifier = Modifier.width(8.dp))
                 CouiSwitch(
-                    checked = skill.enabled,
+                    checked = skill.enabled && skill.readable,
                     onCheckedChange = onToggle,
                     dark = dark,
                     colors = CouiSwitchDefaults.colors(colors.accent, dark),

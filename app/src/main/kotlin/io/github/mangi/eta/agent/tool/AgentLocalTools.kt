@@ -10,11 +10,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import java.io.File
 import android.os.SystemClock
+import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
+import io.github.mangi.eta.agent.mind.MindToolsExecutor
+import io.github.mangi.eta.agent.model.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.AgentModelClient
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
@@ -154,6 +157,11 @@ internal class AgentLocalTools(
         } else excluded
     }, rootAvailable)
     private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
+    private val appFunctionsTool = AppFunctionsTool(
+        context = context,
+        root = rootCommandExecutor,
+        rootAvailable = rootAvailable,
+    )
     private val structuredDeviceTools = AgentStructuredDeviceTools(
         context = context,
         logger = logger,
@@ -251,6 +259,7 @@ internal class AgentLocalTools(
                 runCatching { SkillRuntime.releaseRunSkills(context, it, retain = terminalController.hasRunningOwnedDaemons()) }
             }
         }
+        appFunctionsTool.close()
         rootCommandExecutor.close()
         if (webToolsDelegate.isInitialized()) webToolsDelegate.value.close()
         githubSkillSource?.close()
@@ -499,6 +508,18 @@ internal class AgentLocalTools(
                 "inspect_virtual_backend" -> textResult(io.github.mangi.eta.agent.device.VirtualDisplayBackendBridge.inspect(context).toString())
                 "keep_virtual_result" -> textResult(keepVirtualResult(args))
                 "open_uri" -> textResult(openUri(args))
+                AppFunctionsTool.TOOL_NAME -> {
+                    val action = args.optString("action").trim().lowercase(Locale.ROOT)
+                    when {
+                        action == "list" && !deviceDirectToolsEnabled() ->
+                            textResult(errorResult("DEVICE_DIRECT_TOOLS_DISABLED", "请先启用设备直达工具"))
+                        action == "execute" && !deviceSensitiveActionToolsEnabled() ->
+                            textResult(errorResult("DEVICE_SENSITIVE_ACTION_TOOLS_DISABLED", "请先允许敏感设备操作"))
+                        !deviceDirectToolsEnabled() && !deviceSensitiveActionToolsEnabled() ->
+                            textResult(errorResult("DEVICE_DIRECT_TOOLS_DISABLED", "请先启用设备工具权限"))
+                        else -> textResult(appFunctionsTool.executeTool(args))
+                    }
+                }
                 "web_search", "fetch_url" -> textResult(
                     if (!browserToolsEnabled()) errorResult("BROWSER_TOOLS_DISABLED", "网页工具已关闭，本次未执行")
                     else webToolsDelegate.value.execute(toolCall.name, args)
@@ -538,6 +559,7 @@ internal class AgentLocalTools(
                 "todowrite" -> textResult(todoWrite(args))
                 "memory_get" -> textResult(memoryGet(args))
                 "memory_write" -> textResult(memoryWrite(args))
+                in AgentMindToolCatalog.names -> textResult(mindTool(toolCall.name, args))
                 "skills_list" -> textResult(skillsList(args))
                 "skills_read" -> textResult(skillsRead(args))
                 "skills_read_resource" -> textResult(skillsReadResource(args))
@@ -623,12 +645,31 @@ internal class AgentLocalTools(
     }
 
     private fun memoryToolPermissionError(toolName: String): AgentModelClient.ToolResult? {
-        if (toolName !in MEMORY_TOOL_NAMES || (memoryToolsEnabled?.invoke() ?: AgentMemoryRepository.isEnabled(memoryAssistantId))) return null
+        val memoryEnabled = memoryToolsEnabled?.invoke()
+            ?: AgentMemoryRepository.isEnabled(memoryAssistantId)
+        if (toolName in AgentMindToolCatalog.names) {
+            // Mind 需总开关与助手记忆同时开启；外部 MCP 会话 memoryToolsEnabled 恒 false，天然排除。
+            if (memoryEnabled && Prefs.isMindEnabled()) return null
+            return AgentModelClient.ToolResult(
+                content = errorResult("MIND_DISABLED", "主动记忆已关闭，本次未执行"),
+                sensitive = true,
+            )
+        }
+        if (toolName !in MEMORY_TOOL_NAMES || memoryEnabled) return null
         return AgentModelClient.ToolResult(
             content = errorResult("MEMORY_DISABLED", "当前助手未启用记忆"),
             sensitive = true,
         )
     }
+
+    private fun mindTool(toolName: String, args: JSONObject): String =
+        MindToolsExecutor(
+            assistantId = memoryAssistantId,
+            enabled = {
+                Prefs.isMindEnabled() &&
+                    (memoryToolsEnabled?.invoke() ?: AgentMemoryRepository.isEnabled(memoryAssistantId))
+            },
+        ).execute(toolName, args)
 
     private fun memoryGet(args: JSONObject): String = try {
         val result = AgentMemoryRepository.read(

@@ -176,6 +176,10 @@ internal object AgentBrowserSession {
         }
         return withContext(Dispatchers.Main.immediate) {
             ensurePool(key).also { browser ->
+                // Takeover ownership is already reserved above; mirror it
+                // into the pool so user-tapped deep links are not blocked
+                // as agent navigation and no tab is hot-paused under the UI.
+                browser.setUserControlling(true)
                 browser.tabs.value.forEach { it.manager.stopLoading() }
                 browser.releaseAllTabs()
                 browser.ensureTabForUI()
@@ -195,6 +199,7 @@ internal object AgentBrowserSession {
             yield()
             synchronized(gate) { if (userOwner != null) return@launch }
             key?.let { pools[it] }?.let { browser ->
+                browser.setUserControlling(false)
                 val (width, height) = browser.resolvedViewportSize()
                 browser.tabs.value.forEach { tab ->
                     if (tab.manager.webView.parent == null) tab.manager.applyViewport(width, height)

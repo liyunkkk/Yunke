@@ -51,6 +51,26 @@ internal object Prefs {
         const val AGENT_AUTO_COMPRESS_ENABLED = "agent_auto_compress_enabled"
         /** 子代理轮询退避门禁；默认关闭，需在子代理设置页显式开启。 */
         const val SUBAGENT_POLL_GUARD = "agent_subagent_poll_guard"
+        /** Mind 主动记忆总开关；默认关闭，开启后记忆卷才会被模型读写。 */
+        const val AGENT_MIND_ENABLED = "agent_mind_enabled"
+        /** Mind 后台脉搏子开关；默认关闭，总开关关时一律不跑。 */
+        const val AGENT_MIND_PULSE_ENABLED = "agent_mind_pulse_enabled"
+        /** Mind 脉搏日预算（输入 token）；默认 40000，设置页可调。 */
+        const val AGENT_MIND_PULSE_DAILY_BUDGET = "agent_mind_pulse_daily_budget"
+        /** Mind 日历源开关（阶段 2b）；默认关，首次开启明示确认后才采集。 */
+        const val AGENT_MIND_CALENDAR_SOURCE = "agent_mind_calendar_source"
+        const val AGENT_MIND_CALENDAR_SOURCE_ACK = "agent_mind_calendar_source_ack"
+        /** Mind 通知源开关（阶段 2b）；默认关，首次开启明示确认后才采集。 */
+        const val AGENT_MIND_NOTIFICATION_SOURCE = "agent_mind_notification_source"
+        const val AGENT_MIND_NOTIFICATION_SOURCE_ACK = "agent_mind_notification_source_ack"
+        /** Mind 通知排除包名名单（换行分隔）；未设置时用预置金融类名单。 */
+        const val AGENT_MIND_NOTIFICATION_EXCLUDED = "agent_mind_notification_excluded"
+        /** Mind 深研开关（阶段 3）；默认关，首次开启明示确认后才运行。 */
+        const val AGENT_MIND_DEEP_RESEARCH = "agent_mind_deep_research"
+        const val AGENT_MIND_DEEP_RESEARCH_ACK = "agent_mind_deep_research_ack"
+        /** Mind 主动推送开关（阶段 3）；默认关，首次开启明示确认后才推送。 */
+        const val AGENT_MIND_PROACTIVE_PUSH = "agent_mind_proactive_push"
+        const val AGENT_MIND_PROACTIVE_PUSH_ACK = "agent_mind_proactive_push_ack"
         /** 模型请求重试次数；仅支持 0/3/5/8，默认 3。 */
         const val MODEL_RETRY_COUNT = "model_retry_count"
         /** 模型请求重试退避是否叠加 ±20% 抖动；默认开启。 */
@@ -99,6 +119,16 @@ internal object Prefs {
             AGENT_THINKING_ENABLED to true,
             AGENT_AUTO_COMPRESS_ENABLED to false,
             SUBAGENT_POLL_GUARD to false,
+            AGENT_MIND_ENABLED to false,
+            AGENT_MIND_PULSE_ENABLED to false,
+            AGENT_MIND_CALENDAR_SOURCE to false,
+            AGENT_MIND_CALENDAR_SOURCE_ACK to false,
+            AGENT_MIND_NOTIFICATION_SOURCE to false,
+            AGENT_MIND_NOTIFICATION_SOURCE_ACK to false,
+            AGENT_MIND_DEEP_RESEARCH to false,
+            AGENT_MIND_DEEP_RESEARCH_ACK to false,
+            AGENT_MIND_PROACTIVE_PUSH to false,
+            AGENT_MIND_PROACTIVE_PUSH_ACK to false,
             MODEL_RETRY_JITTER to false,
             AGENT_COMPRESS_CUSTOM_MODEL_ENABLED to false,
             HAPTIC_TOUCH_FEEDBACK to true,
@@ -117,6 +147,16 @@ internal object Prefs {
             AGENT_THINKING_ENABLED,
             AGENT_AUTO_COMPRESS_ENABLED,
             SUBAGENT_POLL_GUARD,
+            AGENT_MIND_ENABLED,
+            AGENT_MIND_PULSE_ENABLED,
+            AGENT_MIND_CALENDAR_SOURCE,
+            AGENT_MIND_CALENDAR_SOURCE_ACK,
+            AGENT_MIND_NOTIFICATION_SOURCE,
+            AGENT_MIND_NOTIFICATION_SOURCE_ACK,
+            AGENT_MIND_DEEP_RESEARCH,
+            AGENT_MIND_DEEP_RESEARCH_ACK,
+            AGENT_MIND_PROACTIVE_PUSH,
+            AGENT_MIND_PROACTIVE_PUSH_ACK,
             MODEL_RETRY_JITTER,
             AGENT_COMPRESS_CUSTOM_MODEL_ENABLED,
             HAPTIC_TOUCH_FEEDBACK,
@@ -199,6 +239,48 @@ internal object Prefs {
         val preferences = if (key in Keys.LOCAL_AGENT_KEYS) localAgent ?: remote else remote
         return preferences?.getBoolean(key, default) ?: default
     }
+
+    /** Mind 主动记忆总开关，默认关；读取异常时 fail-closed。 */
+    fun isMindEnabled(): Boolean =
+        runCatching { isEnabled(Keys.AGENT_MIND_ENABLED) }.getOrDefault(false)
+
+    /** Mind 后台脉搏子开关；总开关关或读取异常时 fail-closed。 */
+    fun isMindPulseEnabled(): Boolean =
+        isMindEnabled() &&
+            runCatching { isEnabled(Keys.AGENT_MIND_PULSE_ENABLED) }.getOrDefault(false)
+
+    /** 源级开关：脉搏开 + 首次明示已确认 + 源开关开，三者缺一不采集。 */
+    private fun mindSourceEnabled(switchKey: String, ackKey: String): Boolean =
+        isMindPulseEnabled() &&
+            runCatching { isEnabled(ackKey) }.getOrDefault(false) &&
+            runCatching { isEnabled(switchKey) }.getOrDefault(false)
+
+    fun isMindCalendarSourceEnabled(): Boolean = mindSourceEnabled(
+        Keys.AGENT_MIND_CALENDAR_SOURCE, Keys.AGENT_MIND_CALENDAR_SOURCE_ACK,
+    )
+
+    fun isMindNotificationSourceEnabled(): Boolean = mindSourceEnabled(
+        Keys.AGENT_MIND_NOTIFICATION_SOURCE, Keys.AGENT_MIND_NOTIFICATION_SOURCE_ACK,
+    )
+
+    fun isMindDeepResearchEnabled(): Boolean = mindSourceEnabled(
+        Keys.AGENT_MIND_DEEP_RESEARCH, Keys.AGENT_MIND_DEEP_RESEARCH_ACK,
+    )
+
+    fun isMindProactivePushEnabled(): Boolean = mindSourceEnabled(
+        Keys.AGENT_MIND_PROACTIVE_PUSH, Keys.AGENT_MIND_PROACTIVE_PUSH_ACK,
+    )
+
+    /** 通知排除名单：未设置时返回预置（含金融类），设置后以用户名单为准。 */
+    fun mindNotificationExcludedPackages(): Set<String> =
+        io.github.mangi.eta.data.mind.MindSourceCollector
+            .parseExcludedPackages(getString(Keys.AGENT_MIND_NOTIFICATION_EXCLUDED))
+
+    /** Mind 脉搏日预算（输入 token），钳制在 1 万到 100 万之间。 */
+    fun mindPulseDailyBudget(): Int =
+        runCatching { getInt(Keys.AGENT_MIND_PULSE_DAILY_BUDGET, 40_000) }
+            .getOrDefault(40_000)
+            .coerceIn(10_000, 1_000_000)
 
 
     fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)

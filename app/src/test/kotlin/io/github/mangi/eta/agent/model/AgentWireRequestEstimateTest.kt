@@ -77,23 +77,29 @@ class AgentWireRequestEstimateTest {
         val source = JSONArray().put(msg("system", "SOURCE_SYSTEM")).put(msg("user", "SOURCE_TEXT".repeat(100)))
         val replacement = """[{"role":"user","content":"sent"}]"""
         val tools = """[{"type":"function","function":{"name":"replacement","parameters":{"type":"object"}}}]"""
+        // messages/tools 是自定义请求体保留字段（上游 b8f209f9），覆盖被过滤；
+        // 内部 extraBody 仍是最终请求体的一部分，估算按它计价。
         val chat = config(EndpointKind.CHAT_COMPLETIONS).copy(
             extraBodyJson = """{"messages":[{"role":"user","content":"extra"}],"tools":[]} """,
             customBody = listOf(custom("messages", replacement), custom("tools", tools)))
         val final = body(chat, source)
         val estimate = shape(chat, final)
-        assertEquals(4L, estimate.text.chars)
+        assertEquals(5L, estimate.text.chars)
         assertEquals(0L, estimate.instructions.chars)
-        assertEquals(AgentContextBudget.countTokens(final.getJSONArray("tools").toString()), estimate.tools.tokens)
+        // 自定义 tools 被保留字段过滤，最终只剩 extraBody 的空数组，估算不计空定义。
+        assertEquals(0, final.getJSONArray("tools").length())
+        assertEquals(0, estimate.toolCount)
+        assertEquals(0, estimate.tools.tokens)
 
+        // Anthropic 不合并 extraBody，保留字段覆盖同样被过滤，估算按生成的 system/messages 计价。
         val anthropic = config(EndpointKind.ANTHROPIC_MESSAGES).copy(
             extraBodyJson = """{"system":"NOT_APPLICABLE"}""",
             customBody = listOf(custom("system", "\"CUSTOM_SYSTEM\""), custom("messages", replacement),
                 custom("tools", """[{"name":"x","input_schema":{"type":"object"}}]""")))
         val a = shape(anthropic, body(anthropic, source))
-        assertEquals("CUSTOM_SYSTEM".length.toLong(), a.instructions.chars)
-        assertEquals(4L, a.text.chars)
-        assertEquals(1, a.toolCount)
+        assertEquals("SOURCE_SYSTEM".length.toLong(), a.instructions.chars)
+        assertEquals("SOURCE_TEXT".length * 100L, a.text.chars)
+        assertEquals(0, a.toolCount)
 
         // Responses owns instructions/input/tools after merging custom/extra; don't price rejected overrides.
         val responses = config(EndpointKind.RESPONSES).copy(hostedWebSearchEnabled = true,

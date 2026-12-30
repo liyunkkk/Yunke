@@ -7,4 +7,7 @@
     <string name="agent_task_surface_background_summary">實驗性：副螢幕執行，標記交付任務後遷回後台並關閉副螢幕</string>
     <string name="agent_task_surface_prompt_title">這次任務在哪裡執行</string>
     <string name="agent_task_surface_prompt_body">實驗性後台執行，僅在交付任務移交成功並確認源屏為空時關閉副螢幕；失敗時保留副螢幕。</string>
+    <string name="capability_android16_required">需要 Android 16 及以上</string>
+    <string name="capability_root_or_assistant_required">需要 Root 或系統助理權限</string>
+    <string name="capability_no_app_function_providers">目前暫無支援的應用程式</string>
 </resources>

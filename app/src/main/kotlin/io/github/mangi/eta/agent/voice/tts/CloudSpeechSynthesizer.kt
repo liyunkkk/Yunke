@@ -81,6 +81,10 @@ internal class CloudSpeechSynthesizer(
         val personal = io.github.mangi.eta.agent.voice.doubao.PersonalVoices.selected(voice, config.apiKey)
         val create = DoubaoSpeech.usesCreate(config.model)
         speechCheck(personal == null || !create) { "个人音色需要选择 seed-tts 在线合成模型" }
+        if (DoubaoSpeech.isV3(config.model)) {
+            speechCheck(personal == null) { "个人音色不支持豆包语音合成 3.0，请选择 3.0 预置音色" }
+            return synthesizeDoubaoV3(config, text, voice)
+        }
         val headers = Headers.Builder()
             .add("Content-Type", "application/json")
             .add("Accept", "application/json")
@@ -103,10 +107,38 @@ internal class CloudSpeechSynthesizer(
         return executeAudio(doubaoClient, request, rawMp3 = false)
     }
 
+    /** 豆包 3.0 独立协议：仅 X-Api-Key 鉴权，不传 X-Api-Resource-Id。 */
+    private suspend fun synthesizeDoubaoV3(
+        config: AgentModelClient.ModelConfig,
+        text: String,
+        voice: String,
+    ): ByteArray {
+        val voiceId = DoubaoVoices.normalizeForV3(voice)
+        val headers = Headers.Builder()
+            .add("Content-Type", "application/json")
+            .add("Accept", "application/json")
+            .add("X-Api-Key", config.apiKey)
+            .add("X-Request-Id", DoubaoSpeech.requestId())
+            .also { ProviderRequestHeaders.mergeInto(it, config.baseUrl, config.customHeaders) }
+            .build()
+        val request = Request.Builder()
+            .url(DoubaoSpeech.v3Url(config.baseUrl, voiceId))
+            .headers(headers)
+            .post(DoubaoSpeech.v3Body(config.model, text).toRequestBody("application/json".toMediaType()))
+            .build()
+        return executeAudio(
+            doubaoClient,
+            request,
+            rawMp3 = false,
+            httpErrorMessage = DoubaoSpeech::v3HttpErrorMessage,
+        ) { _, bytes -> DoubaoSpeech.decodeV3Stream(bytes) }
+    }
+
     private suspend fun executeAudio(
         client: OkHttpClient,
         request: Request,
         rawMp3: Boolean,
+        httpErrorMessage: ((Int, String) -> String)? = null,
         decode: (String?, ByteArray) -> ByteArray = Companion::decodeDoubaoAudio,
     ): ByteArray =
         suspendCancellableCoroutine { continuation ->
@@ -122,6 +154,14 @@ internal class CloudSpeechSynthesizer(
                     diagnostic.mark("synthesis.http.response", "http" to response.code)
                     try {
                         val bytes = response.use {
+                            if (!it.isSuccessful && httpErrorMessage != null) {
+                                val errorBody = runCatching {
+                                    it.body.byteStream().use { stream ->
+                                        String(stream.readNBytes(64 * 1024), Charsets.UTF_8)
+                                    }
+                                }.getOrDefault("")
+                                throw SpeechPlaybackFailure(httpErrorMessage(it.code, errorBody))
+                            }
                             speechCheck(it.isSuccessful) { "朗读接口 HTTP ${it.code}，请核对 Speech 协议、模型与音色" }
                             val body = it.body
                             speechCheck(body.contentLength() <= MAX_AUDIO_BYTES) { "朗读音频超过大小限制" }

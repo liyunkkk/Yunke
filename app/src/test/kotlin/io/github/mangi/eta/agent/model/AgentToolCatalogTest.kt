@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -181,6 +182,31 @@ class AgentToolCatalogTest {
         assertEquals(listOf("android", "linux"), environment.getJSONArray("enum").stringValues())
         assertTrue(terminal.getString("description").contains("environment=android"))
         assertTrue(terminal.getString("description").contains("environment=linux"))
+    }
+
+    @Test
+    fun fullCatalogIncludesAppFunctions() {
+        // YuNke 无上游的 AgentConsolidatedTools 全量目录，改在本地全量目录上同步断言。
+        val names = AgentToolCatalog.build(
+            terminalTools = true,
+            browserTools = true,
+            deviceDirectTools = true,
+            deviceSensitiveReadTools = true,
+            deviceSensitiveActionTools = true,
+            skillGitHubDiscovery = true,
+            skillGitHubInstall = true,
+            memoryTools = true,
+            imageGenTools = true,
+            capabilities = AgentToolCapabilities(
+                rootAvailable = true,
+                lsposedAvailable = true,
+                virtualDisplay = true,
+                appFunctionProviders = listOf("com.example.demo"),
+            ),
+        ).toolNames()
+        assertTrue("app_functions" in names)
+        assertEquals(names.size, names.toSet().size)
+        assertTrue("app_functions" in AgentToolCatalog.allForSwitches().toolNames())
     }
 
     @Test

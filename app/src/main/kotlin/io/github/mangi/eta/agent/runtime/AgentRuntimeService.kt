@@ -39,6 +39,7 @@ import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.device.AgentTaskSurfaceMode
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.tool.ForegroundExclusiveGate
 import io.github.mangi.eta.agent.overlay.AgentOverlayCapsule
 import io.github.mangi.eta.agent.overlay.AgentOverlayGlow
 import io.github.mangi.eta.agent.overlay.ScreenCornerRadii
@@ -227,6 +228,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         resultWorker.close()
         val retiring = sessions.snapshot()
         retiring.forEach { it.signalStop() }
+        // 前台操作权是进程级的：本服务会话遗留的持有会让本地 MCP 服务的屏幕操作一直被拒；
+        // 只释放本服务会话的持有，外部 MCP 会话（mcp-external-*）的操作权不受影响。
+        retiring.forEach { ForegroundExclusiveGate.release(it.runId) }
         // Service destruction also runs on Main. Drain accepted stop work independently of
         // the lifecycle; neither child coordination nor resource cancellation may block Main.
         stopWorker.close(retiring.map { session ->

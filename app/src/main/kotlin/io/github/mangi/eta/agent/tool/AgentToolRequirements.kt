@@ -28,6 +28,7 @@ internal object AgentToolRequirements {
             RootRequirement.NONE,
             "ask_user",
             "todowrite",
+            "present_files",
             "get_current_context", "search_apps", "launch_app", "keep_virtual_result", "open_uri", "browser_use", "text_to_speech",
             "observe_screen", "tap", "tap_area", "tap_element", "long_press",
             "long_press_element", "swipe", "scroll", "scroll_element", "input_text",
@@ -36,6 +37,7 @@ internal object AgentToolRequirements {
             "set_alarm", "set_timer", "device_status", "media_control", "set_volume",
             "search_notification_history", "recent_app_activity", "app_usage_summary",
             "get_current_location", "get_device_environment", "memory_get", "memory_write",
+            "mind_read", "mind_update", "mind_write_brief", "mind_forget",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
             "get_assistant_config", "update_assistant_config", "web_search", "fetch_url",
@@ -51,7 +53,7 @@ internal object AgentToolRequirements {
         }
         register(
             RootRequirement.PARTIAL,
-            "press_key", "network_info", "get_setting", "recent_notifications",
+            "app_functions", "press_key", "network_info", "get_setting", "recent_notifications",
             "search_personal_orders", "terminal", "run_command", "read_file",
             "write_file", "list_directory", "read_image", "edit_file", "stat_file", "glob_files", "grep_files",
         )

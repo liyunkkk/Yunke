@@ -2,11 +2,8 @@ package io.github.mangi.eta.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -131,7 +129,6 @@ import io.github.mangi.eta.agent.voice.VoiceModeController
 import io.github.mangi.eta.agent.voice.VoiceModePhase
 import io.github.mangi.eta.agent.voice.VoiceModeState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import io.github.mangi.eta.agent.voice.VOICE_MODE_SPEECH_OWNER_PREFIX
 import io.github.mangi.eta.data.model.AnswerFoldLevel
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -157,7 +154,7 @@ import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.isResumeAfterCompress
 import io.github.mangi.eta.ui.model.isSteerSupplement
 import kotlin.math.abs
-import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -229,6 +226,7 @@ internal fun AgentChatBody(
     onModelSelected: (String, String) -> Unit,
     onSubmit: (String) -> Unit,
     onStop: () -> Unit,
+    onSlashCommand: ((io.github.mangi.eta.ui.model.SlashCommandId) -> Unit)? = null,
     onContinue: () -> Unit = {},
     onAbortPausedRun: () -> Unit = {},
     onAttachImage: (String) -> Unit,
@@ -377,67 +375,26 @@ internal fun AgentChatBody(
     val submitScrollScope = rememberCoroutineScope()
     var keepBottomAnchored by remember { mutableStateOf(true) }
 
-    // Eta Mod：轮次刻度轨——从同一份 timelineEntries 派生刻度（与 Number444 的
-    // buildTurnTicks 同一语义；Yunke 不另起第二份时间线投影）。
-    // 轮数 < MIN_TURN_TICKS（3）时 tickRail 为 null，刻度条不显示，短会话只留
-    // ConversationTurnNavigationButton（见 README「按钮为什么保留」）。
+    // 会话目录由消息列表共用的时间线派生；短柄只读视口进度，点开前不改变滚动状态。
     val turnTicks = remember(timelineEntries) { buildTurnTicks(timelineEntries) }
-    // 本对话累计用量：用量面板展示输入/输出与缓存命中率。
     val conversationUsage = remember(visibleMessages) {
         io.github.mangi.eta.ui.model.conversationTokenUsage(visibleMessages)
     }
-    // 列表视口同步来的浮点当前轮；刻度条刮擦期间由刻度条接管，松手后回到这里。
     val visibleTurn = remember { mutableFloatStateOf(-1f) }
-    // 刮擦气泡目标轮；气泡渲染在底部栏带子 Box 之外（带子 Box 会裁剪子内容溢出）。
-    var tickBubbleTick by remember { mutableStateOf<TurnTick?>(null) }
-    // 轻点跳转请求：行下标换算在 AgentConversationMessages 里（PATCH_03），
-    // 这里只发请求；nonce 保证同一轮连点两次也会再次触发。
+    var tickOutlineOpen by remember(collaborationConversationId) { mutableStateOf(false) }
+    // 由 AgentConversationMessages 把消息 ID 换算成行下标；nonce 保证重复选择同一轮也会触发。
     var tickJumpRequest by remember { mutableStateOf<Pair<TurnTick, Int>?>(null) }
     var tickJumpNonce by remember { mutableIntStateOf(0) }
-    // 刮擦跟随目标：实时、无动画，同样由 AgentConversationMessages 消费。
-    var tickScrubMessageId by remember { mutableStateOf<String?>(null) }
-    // Eta Mod：刻度轨可见性——抄上一条/下一条按钮（showMessageNavigation，约 :1830）：
-    // 平时不常驻；内层（PATCH_03）在滚动中 / 不在底部时上报 true，到底部静止
-    // TICK_RAIL_IDLE_HIDE_DELAY_MS 后上报 false；刮擦时外层强制可见。
-    var tickRailVisibleReported by remember { mutableStateOf(false) }
-    var tickRailScrubbing by remember { mutableStateOf(false) }
-    val tickRailVisible = tickRailScrubbing || tickRailVisibleReported
-    val tickRail: (@Composable () -> Unit)? = if (turnTicks.size >= MIN_TURN_TICKS) {
-        {
-            TurnTickRail(
-                ticks = turnTicks,
-                currentTurn = visibleTurn,
-                visible = tickRailVisible,
-                onTap = { tick ->
-                    // 末轮即“回到底部”，由消费端走 snapListToBottom；其余轮走行下标跳转。
-                    keepBottomAnchored = tick == turnTicks.lastOrNull()
-                    tickJumpNonce += 1
-                    tickJumpRequest = tick to tickJumpNonce
-                },
-                onScrubStart = {
-                    tickRailScrubbing = true
-                    keepBottomAnchored = false
-                },
-                onScrubTick = { tick -> tickScrubMessageId = tick.firstUserMessageId },
-                onScrubEnd = { atLatest ->
-                    tickRailScrubbing = false
-                    // 必须清掉刮擦目标：tickScrubMessageId 留着的话，下面那个
-                    // LaunchedEffect(tickScrubMessageId, timelineRows) 会在每次
-                    // timelineRows 变化时重跑——也就是流式输出的每一帧——把列表
-                    // 反复拉回那次刮擦指向的旧提问，表现为「输出时莫名跳回上一个提问」。
-                    tickScrubMessageId = null
-                    if (atLatest) {
-                        keepBottomAnchored = true
-                        tickJumpNonce += 1
-                        tickJumpRequest = turnTicks.lastOrNull()?.to(tickJumpNonce)
-                    }
-                },
-                onBubbleChanged = { tickBubbleTick = it },
-            )
-        }
-    } else {
-        null
+    val jumpToTurnTick: (TurnTick) -> Unit = { tick ->
+        // 末轮即回到最新。流式摘要会更新，轮次身份只看首条用户消息 ID。
+        keepBottomAnchored = tick.firstUserMessageId == turnTicks.lastOrNull()?.firstUserMessageId
+        tickJumpNonce += 1
+        tickJumpRequest = tick to tickJumpNonce
     }
+    val jumpToLatestTurn: () -> Unit = {
+        turnTicks.lastOrNull()?.let(jumpToTurnTick)
+    }
+    val openTickOutline: () -> Unit = { tickOutlineOpen = true }
 
     LaunchedEffect(isDrawerOpen) {
         if (isDrawerOpen) {
@@ -507,16 +464,15 @@ internal fun AgentChatBody(
                 keepBottomAnchored = keepBottomAnchored,
                 onBottomAnchorChanged = { keepBottomAnchored = it },
                 conversationUsage = conversationUsage,
-                tickRail = tickRail,
-                tickBubble = tickBubbleTick,
+                onOpenTickOutline = openTickOutline.takeIf {
+                    !keepBottomAnchored && chatUiActive && !routeCovered && !isDrawerOpen && !tickOutlineOpen
+                },
+                onJumpToLatestTurn = jumpToLatestTurn,
                 turnTicks = turnTicks,
+                currentTurn = { visibleTurn.floatValue },
                 onVisibleTurnChanged = { visibleTurn.floatValue = it },
                 tickJumpRequest = tickJumpRequest,
                 onTickJumpConsumed = { tickJumpRequest = null },
-                tickScrubMessageId = tickScrubMessageId,
-                tickScrubbing = tickRailScrubbing,
-                tickRailVisible = tickRailVisible,
-                onTickRailVisibilityChanged = { tickRailVisibleReported = it },
                 onSubmit = { text ->
                     // Hide only for this submit action, never for a later streaming/tool update.
                     keyboard?.hide()
@@ -536,6 +492,7 @@ internal fun AgentChatBody(
                 onReasoningEffortChange = onReasoningEffortChange,
                 onModelSelected = onModelSelected,
                 onStop = onStop,
+                onSlashCommand = onSlashCommand,
                 onContinue = onContinue,
                 onAbortPausedRun = onAbortPausedRun,
                 onAttachImage = onAttachImage,
@@ -564,6 +521,18 @@ internal fun AgentChatBody(
                 onScrollToMessageConsumed = onScrollToMessageConsumed,
                 modifier = modifier,
             )
+            if (tickOutlineOpen && turnTicks.isNotEmpty()) {
+                val activeOutlineIndex = visibleTurn.floatValue
+                    .let { if (it >= 0f) it.roundToInt() else turnTicks.lastIndex }
+                    .coerceIn(0, turnTicks.lastIndex)
+                TurnTimelineOutlineSheet(
+                    ticks = turnTicks,
+                    activeTurnIndex = activeOutlineIndex,
+                    onSelectTick = jumpToTurnTick,
+                    onJumpToBottom = jumpToLatestTurn,
+                    onDismiss = { tickOutlineOpen = false },
+                )
+            }
         }
     }
 }
@@ -609,24 +578,18 @@ internal fun AgentChatScaffold(
     onBottomAnchorChanged: (Boolean) -> Unit,
     /** 本对话累计用量（输入/输出/缓存），只给用量面板展示。 */
     conversationUsage: io.github.mangi.eta.ui.model.ConversationTokenUsageUi? = null,
-    // Eta Mod：轮次刻度轨——外层 AgentChatBody 派生，只做透传。
-    tickRail: (@Composable () -> Unit)? = null,
-    tickBubble: TurnTick? = null,
+    onOpenTickOutline: (() -> Unit)? = null,
+    onJumpToLatestTurn: (() -> Unit)? = null,
     turnTicks: List<TurnTick> = emptyList(),
+    currentTurn: () -> Float = { -1f },
     onVisibleTurnChanged: (Float) -> Unit = {},
     tickJumpRequest: Pair<TurnTick, Int>? = null,
     onTickJumpConsumed: () -> Unit = {},
-    tickScrubMessageId: String? = null,
-    /** 是否正在刮擦刻度轨（透传给消息列表，决定刮擦跟随滚动是否生效）。 */
-    tickScrubbing: Boolean = false,
-    // Eta Mod：刻度轨可见性——tickRailVisible 下发给底部栏（带子淡入淡出），
-    // onTickRailVisibilityChanged 上报自消息列表的锚点观测（PATCH_03）。
-    tickRailVisible: Boolean = false,
-    onTickRailVisibilityChanged: (Boolean) -> Unit = {},
     onSubmit: (String) -> Unit,
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onModelSelected: (String, String) -> Unit,
     onStop: () -> Unit,
+    onSlashCommand: ((io.github.mangi.eta.ui.model.SlashCommandId) -> Unit)? = null,
     onContinue: () -> Unit = {},
     onAbortPausedRun: () -> Unit = {},
     onAttachImage: (String) -> Unit,
@@ -667,17 +630,19 @@ internal fun AgentChatScaffold(
 
     // 「消息」按钮收起的浮层；再次进入语音态自动复位。
     var voiceOverlayCollapsed by remember { mutableStateOf(false) }
+    // 输入框是否持有焦点：只有它聚焦时，点消息区才收起双态输入框，避免影响对话里的其它输入控件。
+    var composerFocused by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
     LaunchedEffect(voiceState.active) {
         if (voiceState.active) voiceOverlayCollapsed = false
     }
     val voiceOverlayActive = (voiceState.active || voiceState.error != null) && !voiceOverlayCollapsed
-    // 仅语音浮层可见时才挂全屏玻璃取样层，避免普通聊天滚动/输入/侧边栏动画每帧多录一层离屏。
     val voiceGlassBackdrop = if (voiceOverlayActive) rememberVoiceGlassBackdrop() else null
     Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (voiceGlassBackdrop != null) Modifier.layerBackdrop(voiceGlassBackdrop) else Modifier),
+        modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(
             left = 0.dp,
@@ -724,10 +689,12 @@ internal fun AgentChatScaffold(
                 voiceGlassBackdrop = voiceGlassBackdrop,
                 voiceOverlayCollapsed = voiceOverlayCollapsed,
                 onVoiceOverlayCollapsedChange = { voiceOverlayCollapsed = it },
+                onInputFocusChanged = { composerFocused = it },
                 onSubmit = onSubmit,
                 onReasoningEffortChange = onReasoningEffortChange,
                 onModelSelected = onModelSelected,
                 onStop = onStop,
+                onSlashCommand = onSlashCommand,
                 onContinue = onContinue,
                 onAbortPausedRun = onAbortPausedRun,
                 onAttachImage = onAttachImage,
@@ -746,14 +713,39 @@ internal fun AgentChatScaffold(
         },
     ) { innerPadding ->
         val bottomPadding = innerPadding.calculateBottomPadding()
-        Box(modifier = Modifier.fillMaxSize()) {
+        val topBarInset = io.github.mangi.eta.ui.app.LocalChatHomeTopBarInset.current
+        val streamingJumpVisible = isStreaming && !keepBottomAnchored && !voiceOverlayActive &&
+            onJumpToLatestTurn != null && turnTicks.isNotEmpty()
+        val streamingJumpBackdrop = if (streamingJumpVisible) rememberVoiceGlassBackdrop() else null
+        // The voice cards and the jump pill sample this sibling, not their own parent.
+        // Capturing the Scaffold would record the voice bottom bar into the layer it reads,
+        // creating a recursive RenderNode tree in HWUI when the voice panel opens.
+        val chatContentBackdrop = voiceGlassBackdrop ?: streamingJumpBackdrop
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // 点消息区任意位置即视为离开输入：失焦后双态输入框收回单行胶囊。
+                // Initial 阶段只观察不消费，点击、长按、滚动仍照常交给子节点。
+                .pointerInput(focusManager, keyboard, view, composerFocused) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        // 仅输入框聚焦时处理；对话内其它输入控件拥有焦点时不动键盘。
+                        if (composerFocused) hideChatInputIme(focusManager, keyboard, view)
+                    }
+                },
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .captureGlassBackdrop(chatContentBackdrop),
+        ) {
         if (!hasMessages) {
             EmptyChatState(
                 showSuggestions = showEmptySuggestions,
                 onSuggestionClick = onSuggestionClick,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = bottomPadding),
+                    .padding(top = topBarInset, bottom = bottomPadding),
             )
         } else {
             AgentConversationMessages(
@@ -764,6 +756,7 @@ internal fun AgentChatScaffold(
                 isPaused = isPaused,
                 isCompressingContext = isCompressingContext,
                 isWaitingForCompression = isWaitingForCompression,
+                topInset = topBarInset,
                 bottomInset = bottomPadding,
                 keepBottomAnchored = keepBottomAnchored,
                 onBottomAnchorChanged = onBottomAnchorChanged,
@@ -771,9 +764,6 @@ internal fun AgentChatScaffold(
                 onVisibleTurnChanged = onVisibleTurnChanged,
                 tickJumpRequest = tickJumpRequest,
                 onTickJumpConsumed = onTickJumpConsumed,
-                tickScrubMessageId = tickScrubMessageId,
-                tickScrubbing = tickScrubbing,
-                onTickRailVisibilityChanged = onTickRailVisibilityChanged,
                 onSuggestionClick = onSuggestionClick,
                 onRunTraceClick = onRunTraceClick,
                 onOpenBrowser = onOpenBrowser,
@@ -796,28 +786,32 @@ internal fun AgentChatScaffold(
                     .fillMaxSize(),
             )
         }
-        // Eta Mod：轮次刻度轨改为纵向，浮在对话记录右侧、垂直居中。
-        // 气泡必须渲染在轨的 Box 之外会遮蔽的位置：这里放在轨左侧，随轨一起淡入淡出。
-        if (tickRail != null) {
+        }
+        // 流式生成期间离开底部时，保留原有「生成中 · 回到最新」胶囊。
+        if (onJumpToLatestTurn != null) {
+            StreamingJumpToBottomPill(
+                visible = streamingJumpVisible,
+                backdrop = streamingJumpBackdrop,
+                onClick = onJumpToLatestTurn,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomPadding + 14.dp),
+            )
+        }
+        if (onOpenTickOutline != null && !voiceOverlayActive) {
+            // 匹配已量好的正文区域，而不是给列表留槽；显隐不会改变消息测量宽度。
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .padding(vertical = 8.dp)
-                    .padding(end = 2.dp),
+                    .matchParentSize()
+                    .padding(top = topBarInset + 10.dp, bottom = bottomPadding + 16.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                if (tickRailVisible) {
-                    tickBubble?.let { bubble ->
-                        TurnTickBubble(
-                            tick = bubble,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = TurnTickRailWidth + 8.dp),
-                        )
-                    }
-                }
-                tickRail()
+                TurnTickRail(
+                    turnCount = turnTicks.size,
+                    currentTurn = currentTurn,
+                    isStreaming = isStreaming || turnTicks.lastOrNull()?.isStreaming == true,
+                    onOpenOutline = onOpenTickOutline,
+                )
             }
         }
         }
@@ -825,12 +819,7 @@ internal fun AgentChatScaffold(
     }
 }
 
-// Eta Mod：刻度轨到底部静止后自动隐藏的宽限（毫秒）。按钮逻辑本身没有计时器，
-// 是纯位置判断（到锚定底部立刻消失）；刻度条多留 2.5 秒，给刚到到底部的用户
-// 一个顺手点刻度跳回去的窗口。单点常量，真机可调。
-private const val TICK_RAIL_IDLE_HIDE_DELAY_MS = 2500L
-
-// Eta Mod：轮次刻度轨跟随——锚点观测流里多发的一组视口位置，随 flow 值一起去重。
+// 锚点观测流同时报告视口位置，供短柄与目录高亮使用。
 private data class TurnFollowState(
     val isUserScrolling: Boolean,
     val isAtBottom: Boolean,
@@ -849,18 +838,14 @@ internal fun AgentConversationMessages(
     isPaused: Boolean = false,
     isCompressingContext: Boolean = false,
     isWaitingForCompression: Boolean = false,
+    topInset: Dp = 0.dp,
     bottomInset: Dp,
     keepBottomAnchored: Boolean,
     onBottomAnchorChanged: (Boolean) -> Unit,
-    // Eta Mod：轮次刻度轨——外层 AgentChatBody 派生（turnTicks）与下发的跳转请求。
     turnTicks: List<TurnTick> = emptyList(),
     onVisibleTurnChanged: (Float) -> Unit = {},
     tickJumpRequest: Pair<TurnTick, Int>? = null,
     onTickJumpConsumed: () -> Unit = {},
-    tickScrubMessageId: String? = null,
-    /** 是否正在刮擦刻度轨；只有为 true 时上面那个刮擦跟随 effect 才会滚动。 */
-    tickScrubbing: Boolean = false,
-    onTickRailVisibilityChanged: (Boolean) -> Unit = {},
     onSuggestionClick: (String) -> Unit = {},
     onRunTraceClick: () -> Unit = {},
     onOpenBrowser: () -> Unit = {},
@@ -999,12 +984,10 @@ internal fun AgentConversationMessages(
         }
     }
 
-    // Eta Mod：刻度轨轻点跳转——经消息 id 中转到行下标（与上面 scrollToMessageId
-    // 同一写法，禁止直接拿 timelineIndex 当 animateScrollToItem 参数）；
-    // 末轮回底走现成的 snapListToBottom；nonce 在外层递增，保证同一轮连点也触发。
+    // 目录选择通过用户消息 ID 换算行下标；末轮仍走现有回底路径。
     LaunchedEffect(tickJumpRequest, timelineRows) {
         val (tick, _) = tickJumpRequest ?: return@LaunchedEffect
-        if (tick == turnTicks.lastOrNull()) {
+        if (tick.firstUserMessageId == turnTicks.lastOrNull()?.firstUserMessageId) {
             snapListToBottom(scrollState, bottomItemIndex)
         } else {
             val index = timelineRows.indexOfFirst { it.containsMessageId(tick.firstUserMessageId) }
@@ -1015,14 +998,6 @@ internal fun AgentConversationMessages(
             }
         }
         onTickJumpConsumed()
-    }
-    // Eta Mod：刻度轨刮擦跟随——实时、无动画；目标行不存在时不跳（等下一帧 tick）。
-    LaunchedEffect(tickScrubMessageId, tickScrubbing, timelineRows) {
-        // 只在「正在刮擦」时跟随；其余时刻即使 id 残留也不滚动。
-        if (!tickScrubbing) return@LaunchedEffect
-        val targetId = tickScrubMessageId ?: return@LaunchedEffect
-        val index = timelineRows.indexOfFirst { it.containsMessageId(targetId) }
-        if (index >= 0) scrollState.requestScrollToItem(index)
     }
     // Project onto the EXACT rows consumed by LazyColumn. Expansion and late
     // records move only the footer anchor, never the message or callback owner.
@@ -1149,19 +1124,11 @@ internal fun AgentConversationMessages(
     }
 
     var hasLeftBottom by remember { mutableStateOf(false) }
-    // Eta Mod：刻度跟随——复用下面已有的锚点观测，不另起高频 snapshotFlow。
+    // 轮次进度复用锚点观测，不另起高频 snapshotFlow。
     val currentOnVisibleTurnChanged by rememberUpdatedState(onVisibleTurnChanged)
     val currentTurnRowBoundaries by rememberUpdatedState(turnRowBoundaries)
-    // Eta Mod：刻度轨可见性上报——抄上一条/下一条按钮（showMessageNavigation）：
-    // 只在用户离开底部时出现，回到锚定底部即消失；上报走这个回调到外层。
-    val currentOnTickRailVisibilityChanged by rememberUpdatedState(onTickRailVisibilityChanged)
-    val tickRailVisibilityScope = rememberCoroutineScope()
     LaunchedEffect(scrollState) {
         var lastReportedTurn = -1f
-        // 刻度轨可见性本地状态：hide job 与已上报值只在主线程碰（collect 与
-        // hide job 都跑在 Main 上），无竞态。
-        var railHideJob: Job? = null
-        var railVisible = false
         snapshotFlow {
             if (messageNavigationJob != null) null
             else {
@@ -1203,43 +1170,13 @@ internal fun AgentConversationMessages(
                 )
                 if (next && atBottom) hasLeftBottom = false
                 if (next != anchored) onBottomAnchorChanged(next)
-                // 刻度跟随：首可见行浮点位置 → 浮点轮次，0.002 阈值去重后上报。
-                // 刮擦期间 TurnTickRail 优先用 scrubTurn，这里照常上报也不会打架。
+                // 首可见行浮点位置 → 浮点轮次，0.002 阈值去重后上报。
                 val boundaries = currentTurnRowBoundaries
                 if (firstFloat >= 0f && boundaries.size >= MIN_TURN_TICKS) {
                     val turn = resolveVisibleTurn(firstFloat, boundaries, totalItems)
                     if (turn >= 0f && abs(turn - lastReportedTurn) >= 0.002f) {
                         lastReportedTurn = turn
                         currentOnVisibleTurnChanged(turn)
-                    }
-                }
-                // 刻度轨可见性：滚动中，或不在底部时显示；到底部且静止
-                // TICK_RAIL_IDLE_HIDE_DELAY_MS 后隐藏。按钮（showMessageNavigation）
-                // 是纯位置判断（!keepBottomAnchored），到锚定底部立刻消失；
-                // 刻度条多留 2.5 秒宽限，给刚到到底部的用户一个顺手点刻度跳回去的窗口。
-                // 刮擦期间外层强制可见（tickRailScrubbing），这里不用管；松手后
-                // 若已到底部且静止，hide job 到时即隐藏。
-                // 只认「用户把对话滑离了底部」这一个信号（anchored = keepBottomAnchored）。
-                // 旧写法 userScrolling || !atBottom 会把「不在底部」也算进来，于是
-                // 加图片撑高输入栏、弹出输入法压小视口、语音输入改高度时列表暂时不在
-                // 底部，刻度轨就被无端唤出来。改用 anchored 后与原来的上一条/下一条
-                // 按钮同一口径：只有用户真的滑动对话才会出现。
-                val railActive = !anchored
-                if (railActive) {
-                    railHideJob?.cancel()
-                    railHideJob = null
-                    if (!railVisible) {
-                        railVisible = true
-                        currentOnTickRailVisibilityChanged(true)
-                    }
-                } else if (railHideJob == null) {
-                    railHideJob = tickRailVisibilityScope.launch {
-                        delay(TICK_RAIL_IDLE_HIDE_DELAY_MS)
-                        railHideJob = null
-                        if (railVisible) {
-                            railVisible = false
-                            currentOnTickRailVisibilityChanged(false)
-                        }
                     }
                 }
             }
@@ -1824,9 +1761,10 @@ internal fun AgentConversationMessages(
                 // Navigation already emits one explicit click/long-press haptic.
                 .then(if (messageNavigationJob == null) Modifier.scrollEndHaptic() else Modifier)
                 .overScrollVertical(),
+            // 顶部留出顶栏高度 + 14dp，静止不遮挡首条消息，滚动时内容自然滑入顶栏模糊层后方；
             // 最后一条静止时停在输入框上方 14dp；手动滑动时内容可以滚到输入框后面。
             contentPadding = PaddingValues(
-                top = 14.dp + with(LocalDensity.current) { heldLeadingGapPx.toDp() },
+                top = topInset + 14.dp + with(LocalDensity.current) { heldLeadingGapPx.toDp() },
                 bottom = ConversationComposerGap + bottomInset,
             ),
             overscrollEffect = null,
@@ -2329,10 +2267,12 @@ private fun AgentChatBottomBar(
     voiceGlassBackdrop: LayerBackdrop? = null,
     voiceOverlayCollapsed: Boolean = false,
     onVoiceOverlayCollapsedChange: (Boolean) -> Unit = {},
+    onInputFocusChanged: (Boolean) -> Unit = {},
     onSubmit: (String) -> Unit,
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onModelSelected: (String, String) -> Unit,
     onStop: () -> Unit,
+    onSlashCommand: ((io.github.mangi.eta.ui.model.SlashCommandId) -> Unit)? = null,
     onContinue: () -> Unit = {},
     onAbortPausedRun: () -> Unit = {},
     onAttachImage: (String) -> Unit,
@@ -2451,6 +2391,7 @@ private fun AgentChatBottomBar(
                     onReasoningEffortChange = onReasoningEffortChange,
                     onModelSelected = onModelSelected,
                     onStop = onStop,
+                    onSlashCommand = onSlashCommand,
                     onContinue = onContinue,
                     onAbortPausedRun = onAbortPausedRun,
                     onAttachImage = onAttachImage,
@@ -2466,6 +2407,7 @@ private fun AgentChatBottomBar(
                     gptSpeedMode = gptSpeedMode,
                     onCycleGptSpeedMode = onCycleGptSpeedMode,
                     focusRequester = composerFocus,
+                    onInputFocusChanged = onInputFocusChanged,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

@@ -78,6 +78,7 @@ internal fun AgentHomeScreen(
             onModelSelected = { providerId, modelId -> onAction(AgentHomeAction.ModelSelected(modelId, providerId)) },
             onSubmit = { text -> onAction(AgentHomeAction.SubmitMessage(text)) },
             onStop = { onAction(AgentHomeAction.StopRun) },
+            onSlashCommand = { onAction(AgentHomeAction.SlashCommand(it)) },
             onContinue = { onAction(AgentHomeAction.ContinueRun) },
             onAbortPausedRun = { onAction(AgentHomeAction.AbortPausedRun) },
             onAttachImage = { uri -> onAction(AgentHomeAction.ImageAttached(uri)) },

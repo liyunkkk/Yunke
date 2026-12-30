@@ -1517,6 +1517,11 @@ open class AgentAccessibilityService : AccessibilityService() {
                     val supportRank = node.directionSupportRank(direction)
                     if (
                         !node.exposesOnlyOppositeAxis(direction) &&
+                        !ScrollAxisContract.isOppositeAxisContainerClass(
+                            requestedAxis = direction.axis,
+                            className = node.className?.toString().orEmpty(),
+                            hasMatchingAxisActions = supportRank > 0,
+                        ) &&
                         !bounds.isEmpty &&
                         direction.gestureWithin(bounds) != null
                     ) {
@@ -1539,11 +1544,16 @@ open class AgentAccessibilityService : AccessibilityService() {
         }
 
         visit(root, 0)
-        return candidates.maxWithOrNull(
-            compareBy<ScrollCandidate> { it.area }
-                .thenBy { it.supportRank }
-                .thenBy { -it.depth },
-        )?.node ?: root
+        val bestIndex = ScrollAxisContract.selectBestCandidateIndex(
+            candidates.map {
+                ScrollAxisContract.CandidateMetric(
+                    area = it.area,
+                    supportRank = it.supportRank,
+                    depth = it.depth,
+                )
+            },
+        )
+        return bestIndex?.let { candidates[it].node } ?: root
     }
 
     private fun AccessibilityNodeInfo.directionSupportRank(direction: ScrollDirection): Int {

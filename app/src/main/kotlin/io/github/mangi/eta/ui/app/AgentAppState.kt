@@ -198,9 +198,7 @@ internal class AgentAppState(
     skillZipImportGateway: SkillZipImportGateway? = null,
 ) {
     private val appContext = context.applicationContext
-    private val conversationDrafts = ConversationDrafts(
-        appContext.getSharedPreferences("conversation_input_drafts", Context.MODE_PRIVATE), scope,
-    )
+    private val conversationDrafts = ConversationDrafts(ConversationDrafts.preferences(appContext), scope)
 
     // Separate main-agent namespace; the existing full preferences backup includes this scalar.
     private val mainAgentSpeedDefaults by lazy {
@@ -361,6 +359,7 @@ internal class AgentAppState(
     private var conversationPinned: Set<String>
     private var conversationCompletionMarkers: Set<String>
     private var conversationFolders: List<ConversationFolderUi>
+    private var legacyEmptyPlaceholderIds: Set<String>
 
     init {
         // A constructor-local snapshot must not pin the original transcript after
@@ -375,6 +374,7 @@ internal class AgentAppState(
         conversationPinned = initialConversations.pinnedIds
         conversationCompletionMarkers = initialConversations.completionMarkerIds - listOfNotNull(initialConversations.selectedConversationId)
         conversationFolders = initialConversations.folders
+        legacyEmptyPlaceholderIds = initialConversations.legacyEmptyPlaceholderIds
     }
 
     // UI and Runtime use explicit owners. A selected UI owner is never a Runtime lookup key.
@@ -562,6 +562,13 @@ internal class AgentAppState(
 
     private var selectedFolderId: String? = null
     private var pendingNewConversationFolderId: String? = null
+
+    private data class DraftAttachments(
+        val images: List<PendingImageUi> = emptyList(),
+        val files: List<PendingFileReferenceUi> = emptyList(),
+        val mentions: List<PendingConversationMentionUi> = emptyList(),
+    )
+    private var unboundDraftAttachments = DraftAttachments()
 
     var homeState by mutableStateOf(
         selectedConversationId?.let(::conversationState) ?: emptyChatState(false)
@@ -886,9 +893,18 @@ internal class AgentAppState(
                 .filter { SkillCompatibilityChecker.evaluate(it).available },
         )
         val memoryContext = if (assistant.memoryEnabled) {
+            val mindEnabled = Prefs.isMindEnabled()
             AgentMemoryContextBuilder.build(
                 snapshot = AgentMemoryRepository.snapshot(assistant.id),
                 contextWindow = config.contextWindow,
+                mindEnabled = mindEnabled,
+                mindIndex = if (mindEnabled) {
+                    runCatching {
+                        io.github.mangi.eta.data.mind.MindVaultRepository.promptIndex(assistant.id)
+                    }.getOrDefault("")
+                } else {
+                    ""
+                },
             )
         } else {
             AgentMemoryContext.DISABLED
@@ -1336,6 +1352,7 @@ internal class AgentAppState(
             conversationPinned = snapshot.pinnedIds
             conversationCompletionMarkers = snapshot.completionMarkerIds - listOfNotNull(snapshot.selectedConversationId)
             conversationFolders = snapshot.folders
+            legacyEmptyPlaceholderIds = snapshot.legacyEmptyPlaceholderIds
             selectedFolderId = null
             pendingNewConversationFolderId = null
             fileAttachmentOwnerVersion += 1
@@ -2096,30 +2113,22 @@ internal class AgentAppState(
     fun createConversation() {
         if (rejectConversationArchiveMutation(protectStoppingRun = false)) return
         if (homeState.messageEdit != null) cancelMessageEdit()
-        if (!beginNewSubAgentDraft()) return
-        val conversationId = newConversationId()
-        if (!bindSubAgentDraft(conversationId)) return
-        // A pending lazy selection must not replace the explicitly created conversation.
+        if (selectedConversationId != null && !beginNewSubAgentDraft()) return
+        // An explicit new chat abandons pending selection, not the unsent draft.
         conversationSelectionVersion += 1
         conversationSelectionJob?.cancel()
         fileAttachmentOwnerVersion += 1
-        selectedConversationId = conversationId
+        selectedConversationId = null
         pendingNewConversationFolderId = selectedFolderId
+        pendingScrollToMessageId = null
         homeState = newDraftChatState()
-        rememberModelReasoningEffort(homeState.providerId, homeState.modelId, homeState.reasoningEffort)
         billedOverheadConversationId = null
         billedOverheadTokens = null
         conversationPaneState = conversationPaneState.copy(
-            selectedConversationId = conversationId,
+            selectedConversationId = null,
             searchQuery = "",
         )
-        // Explicit new conversations exist before their first message. Startup/deletion
-        // placeholders still use null IDs and are not automatically added to history.
-        updateConversation(conversationId, homeState)
-        assignPendingFolder(conversationId)
         restoreConversationRuntimeModel()
-        refreshConversationSummaries()
-        persistConversations()
     }
 
     fun selectFolder(folderId: String?) {
@@ -2232,6 +2241,8 @@ internal class AgentAppState(
                                 pendingRetiredHeatmap = pendingRetiredHeatmap + (day to ((pendingRetiredHeatmap[day] ?: 0) + count))
                             }
                             conversationDrafts.clear()
+                            unboundDraftAttachments = DraftAttachments()
+                            legacyEmptyPlaceholderIds = emptySet()
                             conversationsById = emptyMap()
                             conversationTitles = emptyMap()
                             conversationUpdatedAt = emptyMap()
@@ -2275,6 +2286,7 @@ internal class AgentAppState(
         }
         conversationDrafts.remove(conversationId)
         conversationsById = conversationsById - conversationId
+        legacyEmptyPlaceholderIds = legacyEmptyPlaceholderIds - conversationId
         cancelConversationTitle(conversationId)
         conversationTitles = conversationTitles - conversationId
         conversationUpdatedAt = conversationUpdatedAt - conversationId
@@ -2285,7 +2297,9 @@ internal class AgentAppState(
         scope.launch(Dispatchers.IO) { chatImageCache.deleteConversation(conversationId) }
         if (wasSelected) {
             fileAttachmentOwnerVersion += 1
-            val nextId = conversationsById.keys.firstOrNull()
+            val nextId = conversationsById.entries.firstOrNull { (id, state) ->
+                !isHiddenLegacyPlaceholder(id, state)
+            }?.key
             if (nextId != null) {
                 selectedConversationId = nextId
                 conversationCompletionMarkers = conversationCompletionMarkers - nextId
@@ -2350,23 +2364,16 @@ internal class AgentAppState(
             Toast.makeText(appContext, "正在恢复备份，请等待完成。", Toast.LENGTH_SHORT).show()
             return
         }
-        if (!ensureSubAgentConfigurationReady()) return
-        val prompt = (submittedText ?: currentDraftField().text.toString()).trim()
+        val text = submittedText ?: currentDraftField().text.toString()
+        val prompt = text.trim()
         val pendingImages = homeState.pendingImages
         val pendingFileReferences = homeState.pendingFileReferences
         val pendingMentions = homeState.pendingConversationMentions
+        if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty() && pendingMentions.isEmpty()) return
+        if (!ensureSubAgentConfigurationReady()) return
         if (!homeState.isStreaming && rejectSendIfModelUnavailable()) return
         if (homeState.isStreaming || homeState.isPaused) {
-            if (
-                prompt.isNotBlank() ||
-                pendingImages.isNotEmpty() ||
-                pendingFileReferences.isNotEmpty() || pendingMentions.isNotEmpty()
-            ) {
-                steerCurrentRun(submittedText ?: currentDraftField().text.toString())
-            }
-            return
-        }
-        if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty() && pendingMentions.isEmpty()) {
+            steerCurrentRun(text)
             return
         }
         val generateVideo = selectedModelGeneratesVideos()
@@ -2403,12 +2410,9 @@ internal class AgentAppState(
             ).show()
             return
         }
+        val sourceId = selectedConversationId
         val edit = homeState.messageEdit
-        if (edit == null && selectedConversationId?.isReadOnlyExternalArchiveConversation() == true) {
-            moveCurrentDraftToNewConversation()
-            if (!subAgentDraftReady) return
-        }
-
+        val forkExternalArchive = edit == null && sourceId?.isReadOnlyExternalArchiveConversation() == true
         val editBoundary = edit?.let {
             if (it.preparedFromHistory != null && it.preparedFromHistory != homeState.history) return@let null
             AgentConversationRevisionReducer.boundary(
@@ -2421,84 +2425,78 @@ internal class AgentAppState(
             return
         }
 
-        val history = if (editBoundary != null) {
-            editBoundary.historyPrefix
-        } else {
-            AgentConversationRevisionReducer.commitVisibleAssistantIntoHistory(
-                homeState.history,
-                homeState.messages,
-            )
+        val history = when {
+            forkExternalArchive -> emptyList()
+            editBoundary != null -> editBoundary.historyPrefix
+            else -> AgentConversationRevisionReducer.commitVisibleAssistantIntoHistory(homeState.history, homeState.messages)
         }
-        if (!generateImage && !generateVideo && rejectSendIfContextWindowExceeded(history, prompt, pendingImages, pendingFileReferences)) {
-            return
-        }
-        val conversationId = selectedConversationId ?: newConversationId().also { id ->
-            if (!bindSubAgentDraft(id)) return
-            conversationDrafts.promote(id)
-            selectedConversationId = id
-            conversationPaneState = conversationPaneState.copy(selectedConversationId = id)
-            // The pending draft callback is intentionally stale; replace it for the bound owner.
-            refreshRequestOverhead()
-            assignPendingFolder(id)
-        }
-        if (conversationId !in conversationsById) {
-            updateConversation(conversationId, homeState)
-            refreshConversationSummaries()
-        }
+        if (!generateImage && !generateVideo && !forkExternalArchive &&
+            rejectSendIfContextWindowExceeded(history, prompt, pendingImages, pendingFileReferences)
+        ) return
+        // Media needs a cache namespace before I/O. Reserve an ID without selecting, binding,
+        // publishing, or storing it until the first message has passed all admission checks.
+        val conversationId = sourceId?.takeUnless { forkExternalArchive } ?: newConversationId()
         val supportsVision = generateImage || generateVideo || (modelPickerState.selectedModel?.supportsVision == true) || io.github.mangi.eta.agent.model.ModelFeaturePreferences.visionEnabled()
         val supportsVideo = modelPickerState.selectedModel?.supportsVideo ?: false
         if (pendingImages.isNotEmpty()) {
             val ownerState = homeState
             val ownerDraft = currentDraftField().text.toString()
             val ownerGeneration = modelBindingGeneration
+            val ownerVersion = fileAttachmentOwnerVersion
+            val selectionVersion = conversationSelectionVersion
             val ownerAssistant = AssistantRepository.active().id
             scope.launch(Dispatchers.IO) {
-                val staged = stageChatImages(conversationId, pendingImages)
-                withContext(Dispatchers.Main) {
-                    if (staged.size != pendingImages.size || staged.any { it == null }) {
-                        Toast.makeText(appContext, "附件保存失败，消息未发送，附件仍保留。", Toast.LENGTH_LONG).show()
-                        return@withContext
+                var admitted = false
+                try {
+                    val staged = try {
+                        stageChatImages(conversationId, pendingImages)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
                     }
-                    if (selectedConversationId != conversationId || modelBindingGeneration != ownerGeneration ||
-                        homeState != ownerState || currentDraftField().text.toString() != ownerDraft ||
-                        AssistantRepository.active().id != ownerAssistant) {
-                        Toast.makeText(appContext, "发送准备期间会话或配置发生变化，未发送；请返回原草稿重试。", Toast.LENGTH_LONG).show()
-                        return@withContext
+                    withContext(Dispatchers.Main) {
+                        if (selectedConversationId != sourceId || ownerVersion != fileAttachmentOwnerVersion ||
+                            selectionVersion != conversationSelectionVersion || modelBindingGeneration != ownerGeneration ||
+                            homeState != ownerState || currentDraftField().text.toString() != ownerDraft ||
+                            AssistantRepository.active().id != ownerAssistant) {
+                            Toast.makeText(appContext, "发送准备期间会话或配置发生变化，未发送；请返回原草稿重试。", Toast.LENGTH_LONG).show()
+                            return@withContext
+                        }
+                        if (staged.size != pendingImages.size || staged.any { it == null }) {
+                            Toast.makeText(appContext, "附件保存失败，消息未发送，附件仍保留。", Toast.LENGTH_LONG).show()
+                            return@withContext
+                        }
+                        val outbound = pendingImages.filter { image ->
+                            if (image.isVideo) supportsVideo || supportsVision else supportsVision
+                        }
+                        // Preserve the staged path even when the model receives a visual payload.
+                        val extraFiles = staged.filterNotNull()
+                        try {
+                            admitted = startPreparedSend(
+                                sourceId, conversationId, prompt, pendingImages, outbound,
+                                fileReferences + extraFiles, extraFiles, history, editBoundary,
+                            )
+                        } finally {
+                            // After publication a later launch failure must not unlink the message's media.
+                            admitted = admitted || conversationId in conversationsById
+                        }
                     }
-                    if (homeState.isStreaming || rejectSendIfCompressing()) return@withContext
-                    val outbound = pendingImages.filter { image ->
-                        if (image.isVideo) supportsVideo || supportsVision else supportsVision
-                    }
-                    // 视觉模型看得到画面，但也要拿到落盘路径：否则改图标、转存这类文件操作
-                    // 只能去猜路径，曾因此在别的会话缓存里挑中旧截图。气泡按媒体路径去重，不会多出文件卡片。
-                    val extraFiles = staged.filterNotNull()
-                    startPreparedSend(
-                        prompt = prompt,
-                        uiImages = pendingImages,
-                        modelImages = outbound,
-                        fileReferences = fileReferences + extraFiles,
-                        persistedImages = staged.filterNotNull(),
-                        history = history,
-                        editBoundary = editBoundary,
-                        conversationId = conversationId,
-                    )
+                } finally {
+                    // Only the cache directory freshly reserved by this failed send; never the
+                    // source attachments or the cache of an already existing conversation.
+                    if (!admitted && conversationId != sourceId) chatImageCache.deleteConversation(conversationId)
                 }
             }
             return
         }
-        startPreparedSend(
-            prompt = prompt,
-            uiImages = pendingImages,
-            modelImages = pendingImages,
-            fileReferences = fileReferences,
-            persistedImages = emptyList(),
-            history = history,
-            editBoundary = editBoundary,
-            conversationId = conversationId,
-        )
+        startPreparedSend(sourceId, conversationId, prompt, pendingImages, pendingImages,
+            fileReferences, emptyList(), history, editBoundary)
     }
 
     private fun startPreparedSend(
+        sourceId: String?,
+        conversationId: String,
         prompt: String,
         uiImages: List<PendingImageUi>,
         modelImages: List<PendingImageUi>,
@@ -2506,10 +2504,13 @@ internal class AgentAppState(
         persistedImages: List<AgentFileReference>,
         history: List<AgentModelClient.ConversationMessage>,
         editBoundary: AgentConversationRevisionReducer.Boundary?,
-        conversationId: String,
-    ) {
-        if (conversationId != selectedConversationId || rejectSendIfModelUnavailable()) return
-        if (rejectSendIfCompressing()) return
+    ): Boolean {
+        if (sourceId != selectedConversationId || homeState.isStreaming || homeState.isPaused) return false
+        if (rejectConversationArchiveMutation() || AgentExecutionService.backupMaintenance ||
+            rejectSendIfModelUnavailable() || rejectSendIfCompressing()
+        ) return false
+        val startsConversation = sourceId != conversationId
+        val state = if (startsConversation && sourceId != null) newDraftChatState() else homeState
         val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences, homeState.pendingConversationMentions.toMentionedConversations())
         val runId = "run-${UUID.randomUUID()}"
         val userMessage = UserMessageUi(
@@ -2525,9 +2526,9 @@ internal class AgentAppState(
             imageDurationsMs = uiImages.map { it.durationMs },
         )
         val messages = if (editBoundary == null) {
-            homeState.messages + userMessage
+            state.messages + userMessage
         } else {
-            homeState.messages.take(editBoundary.userMessageIndex) + userMessage
+            state.messages.take(editBoundary.userMessageIndex) + userMessage
         }
         val userHistoryMessage = AgentModelClient.buildUserHistoryMessage(
             text = runtimePrompt,
@@ -2558,9 +2559,7 @@ internal class AgentAppState(
             currentTitle?.takeIf(String::isNotBlank) ?: nextAutoTitle
         }
 
-        conversationTitles = conversationTitles + (conversationId to title)
-        conversationPaneState = conversationPaneState.copy(selectedConversationId = conversationId)
-        launchConversationRun(
+        val admitted = launchConversationRun(
             conversationId = conversationId,
             runId = runId,
             prompt = runtimePrompt,
@@ -2568,17 +2567,50 @@ internal class AgentAppState(
             history = history,
             userHistoryMessage = userHistoryMessage,
             messages = messages,
-            state = homeState.copy(
+            state = state.copy(
                 input = "",
                 pendingImages = emptyList(),
                 pendingFileReferences = emptyList(),
                 pendingConversationMentions = emptyList(),
                 messageEdit = null,
             ),
-            reasoningEffort = homeState.reasoningEffort,
+            reasoningEffort = state.reasoningEffort,
             consumeDraft = true,
             logicalTurnId = editBoundary?.logicalTurnId ?: runId,
+            prepareOwner = {
+                if (startsConversation && !promotePreparedConversation(sourceId, conversationId)) false
+                else {
+                    conversationTitles = conversationTitles + (conversationId to title)
+                    true
+                }
+            },
         )
+        // A pending request-overhead callback still belongs to the unbound draft.
+        if (admitted && startsConversation) refreshRequestOverhead()
+        return admitted
+    }
+
+    private fun promotePreparedConversation(sourceId: String?, id: String): Boolean {
+        if (sourceId == null) {
+            if (!bindSubAgentDraft(id)) return false
+            conversationDrafts.promote(id)
+            unboundDraftAttachments = DraftAttachments()
+            assignPendingFolder(id)
+            pendingNewConversationFolderId = null
+        } else {
+            // A send from a read-only archive starts a separate owner without consuming the
+            // ordinary unbound draft or mutating the imported transcript.
+            try {
+                conversationSubAgentPreferences.createConversation(
+                    SubAgentConfigKey.Conversation(id), SubAgentConfigKey.Conversation(sourceId),
+                )
+            } catch (failure: Exception) {
+                subAgentConfigFailed(failure)
+                return false
+            }
+        }
+        selectedConversationId = id
+        return true
     }
 
     private fun stageChatImages(
@@ -3309,18 +3341,18 @@ internal class AgentAppState(
         skipAutoCompress: Boolean = false,
         logicalTurnId: String = runId,
         consumeDraft: Boolean = false,
-    ) {
+        prepareOwner: (() -> Boolean)? = null,
+    ): Boolean {
         val runProvider = selectionProviders.singleOrNull { it.id == state.providerId }?.takeIf { it.isEnabled }
         val runModel = runProvider?.models?.singleOrNull { it.id == state.modelId }?.takeIf { it.isEnabled }
         if (runProvider == null || runModel == null) {
             Toast.makeText(appContext, "绑定模型已不可用，未发送。请重新选择。", Toast.LENGTH_LONG).show()
-            return
+            return false
         }
         if (runModel.supportsSpeechSynthesis) {
             Toast.makeText(appContext, "语音合成模型请在朗读设置中使用，不能执行对话任务", Toast.LENGTH_LONG).show()
-            return
+            return false
         }
-        if (consumeDraft) conversationDrafts.replace(conversationId, "")
         val runAssistant = requestOverheadAssistant(state)
         // Resolve and freeze the remembered mode for THIS submitted binding before any coroutine.
         // Later UI toggles must not mutate an in-flight request or affect a different model.
@@ -3332,7 +3364,10 @@ internal class AgentAppState(
         val runModelOption = AgentModelPickerProjector.project(listOf(runProvider), runProvider.id, runModel.id).selectedModel
         val runProviders = selectionProviders.toList()
         val taggedUserHistoryMessage = userHistoryMessage.copy(turnId = logicalTurnId)
-        bindUsageRun(runId, conversationId)
+        if (prepareOwner?.invoke() == false) return false
+        if (consumeDraft) conversationDrafts.replace(conversationId, "")
+        // A first turn has no row to look up yet; freeze receipt ownership from its send state.
+        bindPreparedUsageRun(runId, conversationId, state)
         runConfig.contextWindow?.takeIf { it > 0 }?.let { runContextWindows[runId] = it }
         val generateVideo = runModel.supportsVideoGeneration
         val generateImage = !generateVideo && runModel.supportsImageGeneration
@@ -3636,7 +3671,8 @@ internal class AgentAppState(
                     content = "",
                     error = appContext.getString(R.string.capability_background_failed),
                 ))
-                return
+                // The message was already accepted and recorded; keep its attachments.
+                return true
             }
             preparationJob.invokeOnCompletion { AgentExecutionService.release(leaseId) }
         }
@@ -3649,6 +3685,7 @@ internal class AgentAppState(
             }
         }
         preparationJob.start()
+        return true
     }
 
     private fun requestConversationTitle(
@@ -4240,9 +4277,13 @@ internal class AgentAppState(
                             state.pendingConversationMentions.filterNot(::isUnfinished)), updateTimestamp = false)
                     }
                 }
-                if (selectedConversationId == null && homeState.pendingConversationMentions.any(::isUnfinished)) {
-                    homeState = homeState.copy(pendingConversationMentions =
-                        homeState.pendingConversationMentions.filterNot(::isUnfinished))
+                if (unboundDraftAttachments.mentions.any(::isUnfinished)) {
+                    unboundDraftAttachments = unboundDraftAttachments.copy(
+                        mentions = unboundDraftAttachments.mentions.filterNot(::isUnfinished),
+                    )
+                    if (selectedConversationId == null) {
+                        homeState = homeState.copy(pendingConversationMentions = unboundDraftAttachments.mentions)
+                    }
                 }
             }
         }
@@ -4771,6 +4812,7 @@ internal class AgentAppState(
                     enabled = entry.enabled,
                     installed = entry.installed,
                     capabilities = capabilities,
+                    readable = entry.readable,
                 )
             }
             withContext(Dispatchers.Main) {
@@ -4782,6 +4824,8 @@ internal class AgentAppState(
 
     fun toggleSkill(skillId: String, enabled: Boolean) {
         if (skillsState.isImporting || skillsState.busySkillId != null) return
+        // 不可读/损坏的技能不允许启用（管理页保留删除与覆盖修复入口）。
+        if (enabled && skillsState.skills.firstOrNull { it.id == skillId }?.readable == false) return
         skillsState = skillsState.copy(busySkillId = skillId)
         scope.launch(Dispatchers.IO) {
             val succeeded = runCatching {
@@ -6174,13 +6218,17 @@ internal class AgentAppState(
     }
 
     private fun bindUsageRun(runId: String, conversationId: String) {
+        bindPreparedUsageRun(runId, conversationId, sendState = null)
+    }
+
+    private fun bindPreparedUsageRun(runId: String, conversationId: String, sendState: AgentChatHomeUiState?) {
         // Reattachment cannot revive an invalidated run or steal a newer run's receipt ownership.
         if (runId in invalidatedUsageRuns) return
         runConversationIds[runId] = conversationId
         usageRunByConversation[conversationId] = runId
         // A run's owner, route and compression resume floor are frozen at its first binding.
         if (runId in runUsageOwners) return
-        conversationState(conversationId)?.let {
+        (sendState ?: conversationState(conversationId))?.let {
             runUsageOwners[runId] = it.providerId to it.modelId
             contextRouteSignature(it)?.let { signature -> runUsageRoutes[runId] = signature }
         }
@@ -6383,30 +6431,13 @@ internal class AgentAppState(
     private fun updateCurrentConversation(state: AgentChatHomeUiState) {
         val conversationId = selectedConversationId
         if (conversationId == null) {
+            unboundDraftAttachments = DraftAttachments(
+                state.pendingImages, state.pendingFileReferences, state.pendingConversationMentions,
+            )
             homeState = state
         } else {
             updateConversation(conversationId, state)
         }
-    }
-
-    private fun moveCurrentDraftToNewConversation() {
-        val draft = homeState.copy(input = currentDraftField().text.toString())
-        if (!beginNewSubAgentDraft()) return
-        conversationDrafts.replace(null, draft.input)
-        selectedConversationId = null
-        homeState = emptyChatState(defaultThinkingEnabled).copy(
-            input = draft.input,
-            thinkingEnabled = draft.reasoningEffort.enablesReasoning,
-            reasoningEffort = draft.reasoningEffort,
-            availableReasoningEfforts = currentReasoningCapabilities?.selectableEfforts.orEmpty(),
-            pendingImages = draft.pendingImages,
-            pendingFileReferences = draft.pendingFileReferences,
-            pendingConversationMentions = draft.pendingConversationMentions,
-            providerId = currentBoundProviderId(),
-            modelId = currentBoundModelId(),
-            assistantId = currentBoundAssistantId(),
-        ).withCurrentGptSpeedBinding()
-        conversationPaneState = conversationPaneState.copy(selectedConversationId = null)
     }
 
     private fun shouldSkipNoOpStreamingPublication(
@@ -6603,6 +6634,14 @@ internal class AgentAppState(
         }
     }
 
+    private fun isHiddenLegacyPlaceholder(id: String, state: AgentChatHomeUiState): Boolean =
+        id in legacyEmptyPlaceholderIds && conversationTitles[id].isNullOrEmpty() &&
+            id !in conversationPinned && id !in conversationCompletionMarkers && conversationFolderIds[id].isNullOrEmpty() &&
+            state.messages.isEmpty() && state.history.isEmpty() && state.appliedRuntimeRunIds.isEmpty() &&
+            !state.contextHasStarted && !state.contextAwaitingReceipt && !state.isStreaming && !state.isPaused &&
+            state.input.isEmpty() && state.pendingImages.isEmpty() && state.pendingFileReferences.isEmpty() &&
+            state.pendingConversationMentions.isEmpty() && !conversationDrafts.hasDraft(id)
+
     private fun refreshConversationSummariesNow() {
         // Date labels depend on the local day (including year), locale, zone and clock format.
         // Capture once per refresh, not once per conversation; midnight/config changes invalidate
@@ -6619,7 +6658,9 @@ internal class AgentAppState(
             use24HourClock = use24HourClock,
         )
         conversationSummaryCache.retain(conversationsById.keys)
+        // Filter only the presentation. Store.save expects every live ID in its snapshot.
         val summaries = conversationsById.entries
+            .filterNot { (id, state) -> isHiddenLegacyPlaceholder(id, state) }
             .sortedWith(
                 compareByDescending<Map.Entry<String, AgentChatHomeUiState>> { (id, _) ->
                     id in conversationPinned
@@ -6898,6 +6939,9 @@ internal class AgentAppState(
                 providerId = currentBoundProviderId(),
                 modelId = currentBoundModelId(),
                 assistantId = currentBoundAssistantId(),
+                pendingImages = unboundDraftAttachments.images,
+                pendingFileReferences = unboundDraftAttachments.files,
+                pendingConversationMentions = unboundDraftAttachments.mentions,
                 reasoningEffort = homeState.reasoningEffort,
                 thinkingEnabled = homeState.reasoningEffort.enablesReasoning,
                 availableReasoningEfforts = currentReasoningCapabilities?.selectableEfforts.orEmpty(),
@@ -6907,7 +6951,7 @@ internal class AgentAppState(
         modelBindingGeneration++
         refreshBoundModelPicker()
         val assistantId = resolvedAssistantId(homeState)
-        applyConversationAssistant(assistantId, persist = homeState.assistantId != assistantId)
+        applyConversationAssistant(assistantId, persist = selectedConversationId != null && homeState.assistantId != assistantId)
     }
 
     private suspend fun runtimeConfigForBoundModel(
@@ -7460,6 +7504,7 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                     ToolItemUi("get_current_context", context.getString(R.string.tool_ui_time_and_location_693893), context.getString(R.string.tool_ui_read_system_time_and_recent_location_b9f4ae)),
                     ToolItemUi("launch_app", context.getString(R.string.tool_ui_open_app_7c65e7), context.getString(R.string.tool_ui_start_the_specified_package_name_or_application__beabff)),
                     ToolItemUi("open_uri", context.getString(R.string.tool_ui_open_with_app_32c24e), context.getString(R.string.tool_ui_explicitly_hand_over_links_or_deep_links_to_exte_35ff26)),
+                    ToolItemUi("app_functions", context.getString(R.string.tool_app_functions), context.getString(R.string.tool_app_functions_description)),
                     ToolItemUi("press_key", context.getString(R.string.tool_ui_button_02eafa), context.getString(R.string.tool_ui_system_buttons_such_as_return_homepage_recent_ta_1b4cf0)),
                     ToolItemUi("open_system_panel", context.getString(R.string.tool_ui_system_panel_b0f7a3), context.getString(R.string.tool_ui_open_the_notification_bar_quick_settings_and_oth_5e51cf)),
                 ),
@@ -7539,6 +7584,10 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                 tools = listOf(
                     ToolItemUi("memory_get", context.getString(R.string.tool_ui_read_memory_979135), context.getString(R.string.tool_ui_paged_to_read_or_retrieve_long_term_memory_in_me_88afc4)),
                     ToolItemUi("memory_write", context.getString(R.string.tool_ui_organize_memory_2b08eb), context.getString(R.string.tool_ui_partially_update_append_or_clear_long_term_memor_c1bab6)),
+                    ToolItemUi("mind_read", context.getString(R.string.tool_mind_read), context.getString(R.string.tool_mind_read_description)),
+                    ToolItemUi("mind_update", context.getString(R.string.tool_mind_update), context.getString(R.string.tool_mind_update_description)),
+                    ToolItemUi("mind_write_brief", context.getString(R.string.tool_mind_write_brief), context.getString(R.string.tool_mind_write_brief_description)),
+                    ToolItemUi("mind_forget", context.getString(R.string.tool_mind_forget), context.getString(R.string.tool_mind_forget_description)),
                 ),
             ),
             ToolGroupUi(

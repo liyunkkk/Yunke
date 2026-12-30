@@ -459,7 +459,7 @@ internal object BrowserDomScripts {
     fun click(selector: String?, x: Int?, y: Int?): String =
         targeted(selector, x, y) +
             """
-            target.scrollIntoView({ block: 'center', inline: 'center' });
+            target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
             var rect = target.getBoundingClientRect();
             var cx = rect.left + rect.width / 2;
             var cy = rect.top + rect.height / 2;
@@ -474,7 +474,7 @@ internal object BrowserDomScripts {
         targeted(selector, x, y) +
             """
             if (!editable(target)) throw new Error('TARGET_NOT_EDITABLE');
-            target.scrollIntoView({ block: 'center', inline: 'center' });
+            target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
             target.focus();
             var value = ${JSONObject.quote(text)};
             if (target.isContentEditable) {
@@ -504,7 +504,7 @@ internal object BrowserDomScripts {
         var delta = ${if (direction == "up") -amount else amount};
         var documentTarget = target === document.scrollingElement || target === document.documentElement || target === document.body;
         var before = documentTarget ? window.scrollY : target.scrollTop;
-        if (documentTarget) window.scrollBy(0, delta); else target.scrollBy(0, delta);
+        if (documentTarget) window.scrollBy({ top: delta, behavior: 'instant' }); else target.scrollBy({ top: delta, behavior: 'instant' });
         var after = documentTarget ? window.scrollY : target.scrollTop;
         return {
           selector_used: selector || selectorFor(target),
@@ -542,7 +542,7 @@ internal object BrowserDomScripts {
     fun hover(selector: String?, x: Int?, y: Int?): String =
         targeted(selector, x, y) +
             """
-            target.scrollIntoView({ block: 'center', inline: 'center' });
+            target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
             var rect = target.getBoundingClientRect();
             var cx = rect.left + rect.width / 2;
             var cy = rect.top + rect.height / 2;
@@ -625,7 +625,7 @@ internal object BrowserDomScripts {
     fun scrollByViewport(): String =
         """
         var before = window.scrollY || 0;
-        window.scrollBy(0, window.innerHeight || 600);
+        window.scrollBy({ top: window.innerHeight || 600, behavior: 'instant' });
         return { before: before, after: window.scrollY || 0, viewport_height: window.innerHeight || 0 };
         """.trimIndent()
 

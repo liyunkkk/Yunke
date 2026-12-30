@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import io.github.mangi.eta.agent.skill.SkillRuntime
+import io.github.mangi.eta.data.mind.MindVaultRepository
 import io.github.mangi.eta.data.model.AssistantDefaults
 import io.github.mangi.eta.data.model.AssistantProfile
 import io.github.mangi.eta.data.model.AssistantPrompt
@@ -143,6 +144,7 @@ internal object AssistantRepository {
             enabledSkillIds = source.enabledSkillIds,
         )
         AgentMemoryRepository.copy(source.id, created.id)
+        MindVaultRepository.copy(source.id, created.id)
         if (::applicationContext.isInitialized) {
             SkillRuntime.copyAssistantSkills(applicationContext, source.id, created.id)
         }

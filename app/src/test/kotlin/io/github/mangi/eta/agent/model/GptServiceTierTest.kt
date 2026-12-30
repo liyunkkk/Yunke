@@ -136,17 +136,18 @@ class GptServiceTierTest {
         assertEquals("fast", request.getString("service_tier"))
     }
 
-    @Test fun finalActualModelRatherThanConfiguredLabelControlsInjection() {
+    @Test fun configuredModelControlsInjectionBecauseCustomBodyCannotOverrideModel() {
         val toNonGpt = config(GptSpeedMode.FAST).copy(
             customBody = listOf(CustomBody("model", JsonPrimitive("o3"))),
         )
-        assertFalse(build(toNonGpt, false).has("service_tier"))
-        // Responses protects its model field from custom-body overrides.
+        assertEquals("gpt-99-relay", build(toNonGpt, false).getString("model"))
+        assertEquals("fast", build(toNonGpt, false).getString("service_tier"))
         assertEquals("fast", build(toNonGpt, true).getString("service_tier"))
         val toGpt = config(GptSpeedMode.ULTRA_FAST).copy(model = "o3",
             customBody = listOf(CustomBody("model", JsonPrimitive("OpenAI/GPT-99-relay"))),
         )
-        assertEquals("ultrafast", build(toGpt, false).getString("service_tier"))
+        assertEquals("o3", build(toGpt, false).getString("model"))
+        assertFalse(build(toGpt, false).has("service_tier"))
         assertFalse(build(toGpt, true).has("service_tier"))
     }
 

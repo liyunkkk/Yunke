@@ -88,18 +88,41 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         return JSONObject()
             .put("model", config.model)
             .put("stream", true)
-            .put("messages", OpenAiRequestMessages.forChatCompletions(messages))
-            .put("tools", tools)
+            .put(
+                "messages",
+                OpenAiRequestMessages.forChatCompletions(messages).let { projected ->
+                    if (isMistralHost(config.baseUrl)) mistralCompatibleMessages(projected) else projected
+                },
+            )
+            .put("tools", OpenAiToolSchema.normalizeChatTools(tools))
             .put("tool_choice", "auto")
             .also { request ->
-                if (sourceType != ProviderSourceTypes.OPENROUTER) {
+                if (sourceType != ProviderSourceTypes.OPENROUTER && !isMistralHost(config.baseUrl)) {
                     request.put("stream_options", JSONObject().put("include_usage", true))
                 }
                 mergeExtraBody(request, config.extraBodyJson)
-                RequestBodyMerge.mergeCustomBody(request, config.customBody)
+                RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
                 GptServiceTier.apply(request, config)
                 request.remove("eta_media_reasoning")
                 request.remove(ImageRequestParameters.CONFIG_KEY) // Local image settings never enter text protocols.
+                if (!request.has("max_tokens") && !request.has("max_completion_tokens")) {
+                    val estimatedChars = request.optJSONArray("messages")?.toString().orEmpty().length +
+                        tools.toString().length
+                    MaxOutputTokens.resolve(
+                        requestedMaxTokens = config.maxOutputTokens,
+                        contextWindow = config.contextWindow,
+                        estimatedInputChars = estimatedChars,
+                    )?.let { limit ->
+                        request.put(
+                            if (sourceType == ProviderSourceTypes.OPENAI) {
+                                "max_completion_tokens"
+                            } else {
+                                "max_tokens"
+                            },
+                            limit,
+                        )
+                    }
+                }
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 config.summaryOutputLimit?.let {
                     request.put("max_tokens", it)
@@ -140,6 +163,9 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         fun appendVisibleDelta(kind: AssistantBlockKind, delta: String) {
             if (delta.isEmpty()) return
             var block = activeVisibleBlock
+            // 尚未建立思考块前忽略前导纯空白增量，避免空壳思考块；建块后保留内部空格与换行。
+            if (kind == AssistantBlockKind.THINKING && delta.isBlank() &&
+                block?.kind != AssistantBlockKind.THINKING) return
             if (block?.kind != kind) {
                 finishActiveVisibleBlock()
                 block = StreamingVisibleBlock(
@@ -210,21 +236,27 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 if (delta != null) {
                     appendReasoning(delta.optReasoningContent())
                     if (delta.has("content") && !delta.isNull("content")) {
-                        val text = delta.optString("content")
-                        if (text.isNotEmpty()) {
-                            content.append(text)
-                            appendVisibleDelta(AssistantBlockKind.TEXT, text)
-                        }
+                        consumeContentValue(
+                            delta.opt("content"),
+                            onThinking = { appendReasoning(it) },
+                            onText = { text ->
+                                content.append(text)
+                                appendVisibleDelta(AssistantBlockKind.TEXT, text)
+                            },
+                        )
                     }
                 }
                 if (snapshot != null) {
                     appendReasoning(snapshot.optReasoningContent(), isSnapshot = true)
                     if (content.isEmpty() && snapshot.has("content") && !snapshot.isNull("content")) {
-                        val text = snapshot.optString("content")
-                        if (text.isNotEmpty()) {
-                            content.append(text)
-                            appendVisibleDelta(AssistantBlockKind.TEXT, text)
-                        }
+                        consumeContentValue(
+                            snapshot.opt("content"),
+                            onThinking = { appendReasoning(it, isSnapshot = true) },
+                            onText = { text ->
+                                content.append(text)
+                                appendVisibleDelta(AssistantBlockKind.TEXT, text)
+                            },
+                        )
                     }
                 }
                 val incomingToolCalls = delta?.optJSONArray("tool_calls")?.takeIf { it.length() > 0 }
@@ -397,6 +429,98 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         val contentIndex: Int,
         val content: StringBuilder = StringBuilder(),
     )
+
+    /** Mistral 等接口以结构化分片返回 delta.content：thinking 分片进思考、正文分片进 content。 */
+    private fun consumeContentValue(
+        value: Any?,
+        onThinking: (String) -> Unit,
+        onText: (String) -> Unit,
+    ) {
+        when (value) {
+            is String -> if (value.isNotEmpty()) onText(value)
+            is JSONArray -> for (index in 0 until value.length()) {
+                when (val item = value.opt(index)) {
+                    is String -> if (item.isNotEmpty()) onText(item)
+                    is JSONObject -> when (item.optString("type")) {
+                        "thinking" -> {
+                            val nested = item.optJSONArray("thinking")
+                            val thinkingDelta = if (nested != null) {
+                                buildString {
+                                    for (partIndex in 0 until nested.length()) {
+                                        val part = nested.optJSONObject(partIndex) ?: continue
+                                        (part.opt("text") as? String)?.let(::append)
+                                    }
+                                }
+                            } else {
+                                (item.opt("text") as? String).orEmpty()
+                            }
+                            if (thinkingDelta.isNotEmpty()) onThinking(thinkingDelta)
+                        }
+                        "text" -> (item.opt("text") as? String)
+                            ?.takeIf(String::isNotEmpty)?.let(onText)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isMistralHost(baseUrl: String): Boolean =
+        runCatching { java.net.URI(baseUrl).host }.getOrNull()?.lowercase() == "api.mistral.ai"
+
+    /**
+     * Mistral 严格接口兼容（上游 df63c3f5 子集）：剥离异源 reasoning 字段避免 422，
+     * tool_call_id 归一为 9 位字母数字并同步 tool 结果引用。仅作用于发送副本。
+     */
+    private fun mistralCompatibleMessages(messages: JSONArray): JSONArray {
+        val copy = JSONArray(messages.toString())
+        val idMap = mutableMapOf<String, String>()
+        val reserved = mutableSetOf<String>()
+        fun mapped(id: String): String {
+            idMap[id]?.let { return it }
+            var attempt = 0
+            while (true) {
+                val candidate = normalizeAlnum9ToolCallId(id, attempt)
+                if (reserved.add(candidate)) {
+                    idMap[id] = candidate
+                    return candidate
+                }
+                attempt++
+            }
+        }
+        for (index in 0 until copy.length()) {
+            val message = copy.optJSONObject(index) ?: continue
+            when (message.optString("role")) {
+                "assistant" -> {
+                    message.remove("reasoning_content")
+                    message.remove("reasoning")
+                    message.remove("reasoning_details")
+                    message.optJSONArray("tool_calls")?.let { calls ->
+                        for (callIndex in 0 until calls.length()) {
+                            val call = calls.optJSONObject(callIndex) ?: continue
+                            val id = call.optString("id")
+                            if (id.isNotBlank()) call.put("id", mapped(id))
+                        }
+                    }
+                }
+                "tool" -> {
+                    val id = message.optString("tool_call_id")
+                    if (id.isNotBlank()) message.put("tool_call_id", mapped(id))
+                }
+            }
+        }
+        return copy
+    }
+
+    internal fun normalizeAlnum9ToolCallId(id: String, attempt: Int = 0): String {
+        if (attempt == 0 && id.matches(Regex("^[a-zA-Z0-9]{9}$"))) return id
+        val input = if (attempt == 0) id else "$id#$attempt"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+        val alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        return buildString(9) {
+            for (i in 0 until 9) append(alphabet[(digest[i].toInt() and 0xff) % alphabet.length])
+        }
+    }
 
     private fun mergeExtraBody(request: JSONObject, extraBodyJson: String) {
         if (extraBodyJson.isBlank()) return
