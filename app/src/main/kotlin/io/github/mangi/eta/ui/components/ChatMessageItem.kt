@@ -11,11 +11,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -165,6 +161,7 @@ import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import io.github.mangi.eta.ui.markdown.NumericCitationMarkup
 import io.github.mangi.eta.ui.markdown.markdownRenderCacheKey
 import io.github.mangi.eta.ui.markdown.StreamingGfmParserSession
@@ -349,27 +346,23 @@ fun AITypingIndicator(modifier: Modifier = Modifier) {
  * 每个已完成节点都持续产生帧时钟与状态更新。
  */
 @Composable
-private fun rememberActivePulse(
+internal fun rememberActivePulse(
     active: Boolean,
     label: String,
 ): () -> Float {
     // A settled, fully covered chat must not drive a frame clock behind another page.
     // The cycle starts at the static value, so resuming on swipe-back never jumps.
     val settledCover = isChatSettledCovered(LocalChatRouteCovered.current, LocalChatTransitionActive.current)
-    if (!active || settledCover) return StaticPulseAlpha
-    val transition = rememberInfiniteTransition(label = label)
-    val alpha = transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.58f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(820, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "${label}_alpha",
-    )
-    // 只把读取交给 graphicsLayer 的绘制块：每帧的透明度变化只重画图标，
+    // 窗口共享 30fps 步进时钟（上游 3a226897）：所有呼吸同帧失效，不随刷新率放大重绘。
+    // phaseOffset=0.5 使周期从最亮开始，切回页面不跳变；label 保留供调用方区分语义。
+    val pulse = rememberDrawPhasePulse(
+        active = active && !settledCover,
+        minAlpha = 0.58f,
+        phaseOffset = 0.5f,
+    ) ?: return StaticPulseAlpha
+    // 只把读取交给 graphicsLayer 的绘制块：步进的透明度变化只重画图标，
     // 不再让整行思考、工具或工作过程标题跟着重组。
-    return remember(alpha) { { alpha.value } }
+    return remember(pulse) { { pulse.value } }
 }
 
 private val StaticPulseAlpha: () -> Float = { 1f }
@@ -444,7 +437,10 @@ internal fun ChatMessageItem(
             modifier = modifier,
         )
         is ErrorReconnectMessageUi -> ErrorReconnectDivider(message, modifier)
-        is SystemNoticeMessageUi -> if (message.code == SystemNoticeCode.RuntimeFailed) {
+        is SystemNoticeMessageUi -> if (message.code == SystemNoticeCode.ModelRetry) {
+            // 重试只渲染为时间线单行节点，不再是正文块/卡片，也没有复制按钮。
+            ModelRetryRow(message = message, modifier = modifier, compact = compact)
+        } else if (message.code == SystemNoticeCode.RuntimeFailed) {
             ErrorReconnectDivider(
                 ErrorReconnectMessageUi(
                     id = message.id, runId = "", reconnectId = "legacy:${message.id}", round = 0,
@@ -538,7 +534,17 @@ internal fun AgentWorkProcessHeader(
 ) {
     val running = !folded && messages.any { message ->
         (message is ThinkingMessageUi && message.isStreaming) ||
-            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running)
+            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running) ||
+            (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                message.running)
+    }
+    val activeRetry = if (running) {
+        messages.lastOrNull { message ->
+            message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                message.running
+        } as? SystemNoticeMessageUi
+    } else {
+        null
     }
     val toolCount = messages.count { it is ToolActivityMessageUi }
     // 激进档卡片可能没有工具调用、只有被并进来的中间回复，组头据此读作「N 条中间回复」。
@@ -548,7 +554,27 @@ internal fun AgentWorkProcessHeader(
             message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running
         } as? ToolActivityMessageUi
     } else null
-    val runningToolTitle = runningTool?.argumentsSummary?.takeIf { it.isNotBlank() }
+    val runningFilePayload = remember(runningTool?.command) {
+        FileActivityPayload.decode(runningTool?.command)
+    }
+    val runningFileTitle = runningFilePayload?.let { payload ->
+        rememberFileActivityRowPresentation(
+            payload = payload,
+            argumentsSummary = runningTool?.argumentsSummary.orEmpty(),
+            outcome = null,
+            running = true,
+            failed = false,
+        ).title
+    }
+    val runningTerminalTitle = remember(runningTool?.toolName, runningTool?.command) {
+        if (runningTool?.toolName == "terminal" || runningTool?.toolName == "run_command") {
+            extractTerminalFirstCommand(runningTool.command)
+        } else {
+            null
+        }
+    }
+    val runningToolTitle = runningFileTitle ?: runningTerminalTitle
+        ?: runningTool?.argumentsSummary?.takeIf { it.isNotBlank() }
         ?: runningTool?.let { toolDisplayName(it.toolName) }
     val view = LocalView.current
     SideEffect {
@@ -583,6 +609,7 @@ internal fun AgentWorkProcessHeader(
                 Icon(
                     imageVector = when {
                         runningTool != null -> iconForTool(runningTool.toolName)
+                        activeRetry != null -> Icons.Rounded.Refresh
                         running -> ImageVector.vectorResource(R.drawable.ic_atom)
                         else -> Icons.Rounded.Build
                     },
@@ -599,6 +626,8 @@ internal fun AgentWorkProcessHeader(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = when {
+                        activeRetry != null && runningTool == null ->
+                            rememberModelRetryStatusText(activeRetry)
                         running && toolCount > 0 -> pluralStringResource(
                             R.plurals.work_processing_step,
                             toolCount,
@@ -3040,16 +3069,37 @@ private fun ToolActivityInline(
         label = "tool_pulse",
     )
 
-    val title = message.argumentsSummary.ifBlank { toolDisplayName(message.toolName) }
+    var showFileSheet by rememberSaveable(message.id) { mutableStateOf(false) }
+    val filePayload = remember(message.command) { FileActivityPayload.decode(message.command) }
+    val isEncodedFilePayload = remember(message.command) {
+        FileActivityPayload.isEncoded(message.command)
+    }
+    val isTerminal = message.toolName == "terminal" || message.toolName == "run_command"
+    val terminalFirstCmd = remember(isTerminal, message.command) {
+        if (isTerminal) extractTerminalFirstCommand(message.command) else null
+    }
+    val terminalExitCode = remember(isTerminal, message.status, message.resultSummary) {
+        if (isTerminal && message.status == ToolActivityStatusUi.Failed) {
+            extractTerminalExitCode(message.resultSummary)
+        } else {
+            null
+        }
+    }
     val showCompletedPlaceholder = message.argumentsSummary.isBlank() &&
         message.command.isNullOrBlank() &&
         message.resultSummary.isNullOrBlank() &&
         !showBrowserShortcut &&
         message.status == ToolActivityStatusUi.Success
-    val hasDetails = !message.command.isNullOrBlank() ||
-        !message.resultSummary.isNullOrBlank() ||
-        showBrowserShortcut ||
-        showCompletedPlaceholder
+    val hasDetails = when {
+        filePayload != null -> filePayload.hasExpandableBody ||
+            (message.status == ToolActivityStatusUi.Failed &&
+                !message.resultSummary.isNullOrBlank()) ||
+            showBrowserShortcut
+        else -> (!message.command.isNullOrBlank() && !isEncodedFilePayload) ||
+            !message.resultSummary.isNullOrBlank() ||
+            showBrowserShortcut ||
+            showCompletedPlaceholder
+    }
     val browserSubtitle = browserSnapshot?.let { snapshot ->
         when {
             snapshot.isLoading ->
@@ -3069,6 +3119,31 @@ private fun ToolActivityInline(
             ?.takeIf { it.isNotBlank() && it != "失败" }
     } else {
         null
+    }
+
+    val filePresentation = filePayload?.let { payload ->
+        rememberFileActivityRowPresentation(
+            payload = payload,
+            argumentsSummary = message.argumentsSummary,
+            outcome = failureSubtitle,
+            running = message.status == ToolActivityStatusUi.Running,
+            failed = message.status == ToolActivityStatusUi.Failed,
+        )
+    }
+    val title = when {
+        filePresentation != null -> filePresentation.title
+        terminalFirstCmd != null -> {
+            val baseLabel = message.argumentsSummary.ifBlank { toolDisplayName(message.toolName) }
+            "$baseLabel · $terminalFirstCmd"
+        }
+        else -> message.argumentsSummary.ifBlank { toolDisplayName(message.toolName) }
+    }
+    val trailingBadge: ToolRowBadgeUi? = when {
+        filePresentation != null -> filePresentation.badge
+        terminalExitCode != null -> ToolRowBadgeUi.ErrorPill(
+            stringResource(R.string.terminal_exit_code_badge, terminalExitCode),
+        )
+        else -> null
     }
 
     val toolRowSettled = message.status != ToolActivityStatusUi.Running
@@ -3133,12 +3208,17 @@ private fun ToolActivityInline(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = failureSubtitle ?: browserSubtitle
+                val subtitle = browserSubtitle ?: filePresentation?.subtitle
+                    ?: if (terminalExitCode != null) {
+                        terminalFailureDetailLine(message.resultSummary) ?: failureSubtitle
+                    } else {
+                        failureSubtitle
+                    }
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
                         style = MiuixTheme.textStyles.footnote2,
-                        color = if (failureSubtitle != null) {
+                        color = if (subtitle == failureSubtitle && failureSubtitle != null) {
                             StatusError
                         } else {
                             MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f)
@@ -3149,6 +3229,12 @@ private fun ToolActivityInline(
                 }
             }
 
+            if (trailingBadge != null) {
+                ToolRowTrailingBadge(
+                    badge = trailingBadge,
+                    modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -3211,6 +3297,25 @@ private fun ToolActivityInline(
             exit = tailDetailsExit(anchorBottom),
             modifier = Modifier.toggleProbe(toggleProbeRef, "visible"),
         ) {
+            if (filePayload != null) {
+                // 文件工具展开为结构化卡片（头尾折叠预览），不再倾倒命令 JSON。
+                Box(
+                    modifier = Modifier
+                        .toggleProbe(toggleProbeRef, "content")
+                        .fillMaxWidth()
+                        .padding(start = 27.dp, top = 2.dp, bottom = 6.dp),
+                ) {
+                    val bodyReady = rememberDeferredBody(deferOneFrame = expandedByTap)
+                    if (bodyReady) {
+                        FileActivityInlineCard(
+                            payload = filePayload,
+                            failed = message.status == ToolActivityStatusUi.Failed,
+                            failureSummary = failureSubtitle,
+                            onOpenFull = { showFileSheet = true },
+                        )
+                    }
+                }
+            } else
             // squircleSurface 已用自己的离屏层完成填充和遮罩；不要在外层再缓存相同正文。
             // 遮罩层是视觉必需的（含动画期间），与仅停稳后启用的 retain 缓存层不同。
             Column(
@@ -3227,7 +3332,7 @@ private fun ToolActivityInline(
                 // 点击那一帧只长出卡片外壳，命令与结果的组合和文字测量放到下一帧。
                 val bodyReady = rememberDeferredBody(deferOneFrame = expandedByTap)
                 if (!bodyReady) return@Column
-                if (!message.command.isNullOrBlank()) {
+                if (!message.command.isNullOrBlank() && !isEncodedFilePayload) {
                     ToolCommandBlock(
                         command = message.command,
                         context = message.argumentsSummary,
@@ -3284,6 +3389,14 @@ private fun ToolActivityInline(
                 }
             }
         }
+    }
+    if (filePayload != null && filePresentation != null) {
+        FileActivitySheet(
+            show = showFileSheet,
+            payload = filePayload,
+            title = filePresentation.sheetTitle,
+            onDismiss = { showFileSheet = false },
+        )
     }
 }
 
@@ -3577,7 +3690,12 @@ private fun ContextCompactedDivider(
     var showSummary by remember { mutableStateOf(false) }
     val lineColor = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f)
     val labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val summaryAction = stringResource(R.string.context_compacted_summary_action)
+    val summaryAction = stringResource(R.string.compaction_view_summary_desc)
+    // 升级前历史标记可能未落库正文：从当前会话 history 反查（上游 8e59bee1）。
+    val historyIndex = LocalCompactionHistorySummaries.current
+    val resolvedSummary = remember(message.summary, historyIndex) {
+        resolveCompactionSummary(message.summary, historyIndex)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -3631,8 +3749,10 @@ private fun ContextCompactedDivider(
     }
     if (showSummary) {
         ContextCompactedSummarySheet(
-            summary = message.summary,
+            summary = resolvedSummary,
             compressorLabel = message.compressorLabel,
+            compactedCount = message.compactedCount,
+            renderMarkdown = true,
             onDismiss = { showSummary = false },
         )
     }

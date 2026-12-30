@@ -4,6 +4,8 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentIncrementalList
 import io.github.mangi.eta.ui.model.incrementalSnapshot
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -115,7 +117,9 @@ private fun MutableList<AgentTimelineRow>.addWorkGroupRows(
 ) {
     val running = entry.messages.any { message ->
         (message is ThinkingMessageUi && message.isStreaming) ||
-            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running)
+            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running) ||
+            (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                message.running)
     }
     // 手动点过 > 本轮已出回答的整组收起 > 运行中/尾部跟随。
     val expanded = expandedOverrides[entry.key] ?: (!folded && (running || (isStreaming && entry.key == trailingWorkKey)))

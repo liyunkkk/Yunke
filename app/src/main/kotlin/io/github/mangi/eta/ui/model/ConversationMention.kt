@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.model
 
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.model.MentionedConversation
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import io.github.mangi.eta.agent.terminal.TerminalPrivateStorage
 import java.io.File
 
@@ -90,8 +91,9 @@ internal object ConversationMention {
         message.argumentsSummary.trim().takeIf { it.isNotEmpty() }?.let {
             append("Arguments summary:\n").append(it).append('\n')
         }
-        message.command?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            append("Command:\n").append(it).append('\n')
+        message.command?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            val readable = FileActivityPayload.decode(raw)?.toMarkdownBlock() ?: raw
+            append("Command:\n").append(readable).append('\n')
         }
         message.resultSummary?.trim()?.takeIf { it.isNotEmpty() }?.let {
             append("Result summary:\n").append(it).append('\n')

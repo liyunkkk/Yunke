@@ -120,12 +120,26 @@ enum class SystemNoticeCode(val wireValue: String) {
     }
 }
 
+/** 模型请求重试的结构化状态；配合 [SystemNoticeMessageUi.running] 区分重试中、已恢复与未恢复。 */
+@Immutable
+data class ModelRetryInfoUi(
+    val attempt: Int,
+    val maxAttempts: Int,
+    val delayMs: Int,
+    val reasonCode: String = "",
+    val scheduledAtEpochMs: Long = 0L,
+    val recovered: Boolean = false,
+)
+
 /** Eta 自己生成的消息只保存稳定状态码，展示时再按当前语言解析。 */
 @Immutable
 data class SystemNoticeMessageUi(
     override val id: String,
     val code: SystemNoticeCode,
     val detail: String? = null,
+    /** 仅模型重试使用：退避等待/重试进行中为 true，恢复或终态后收束为 false。 */
+    val running: Boolean = false,
+    val retryInfo: ModelRetryInfoUi? = null,
 ) : AgentChatMessageUi
 
 internal fun SystemNoticeCode.isRetryableFailure(): Boolean =

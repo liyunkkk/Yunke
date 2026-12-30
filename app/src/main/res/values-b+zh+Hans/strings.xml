@@ -703,6 +703,21 @@
   <string name="work_completed">已完成分析</string>
   <string name="work_collapse">收起工作过程</string>
   <string name="work_expand">展开工作过程</string>
+  <string name="work_retry_countdown">%1$s，%2$d 秒后重试 (%3$d/%4$d)</string>
+  <string name="work_retry_now">%1$s，正在重试 (%2$d/%3$d)</string>
+  <plurals name="work_retry_recovered">
+    <item quantity="other">重试 %d 次后恢复</item>
+  </plurals>
+  <plurals name="work_retry_unrecovered">
+    <item quantity="other">已重试 %d 次</item>
+  </plurals>
+  <string name="work_retry_reason_timeout">请求超时</string>
+  <string name="work_retry_reason_rate_limit">请求限流</string>
+  <string name="work_retry_reason_overloaded">服务繁忙</string>
+  <string name="work_retry_reason_server">服务异常</string>
+  <string name="work_retry_reason_connection">连接中断</string>
+  <string name="work_retry_meta_attempt">第 %1$d/%2$d 次</string>
+  <string name="work_retry_meta_backoff">退避 %1$d 秒</string>
   <string name="copy_copied">已复制</string>
   <string name="copy_answer">复制回答</string>
   <string name="ui_branch_conversation">分支</string>
@@ -1731,4 +1746,73 @@
   <string name="at_panel_section_mcp">MCP 服务器</string>
   <string name="at_panel_mcp_hint">本轮优先使用该 MCP 服务器</string>
   <string name="at_panel_no_match">没有匹配的会话、文件或 MCP 服务器</string>
+    <string name="trace_res_no_matches">未找到匹配内容</string>
+    <string name="trace_res_truncated">已截断</string>
+    <string name="trace_list_separator">、</string>
+    <string name="trace_file_dir_empty">目录为空</string>
+    <string name="trace_file_no_files">未找到匹配文件</string>
+    <string name="trace_file_kind_dir">目录</string>
+    <string name="trace_file_kind_symlink">符号链接</string>
+    <string name="trace_file_kind_other">其他文件类型</string>
+    <string name="file_activity_title_edit">编辑 %1$s</string>
+    <string name="file_activity_title_write">写入 %1$s</string>
+    <string name="file_activity_title_append">追加 %1$s</string>
+    <string name="file_activity_title_read">读取 %1$s</string>
+    <string name="file_activity_title_grep">搜索 \"%1$s\"</string>
+    <string name="file_activity_title_glob">查找 %1$s</string>
+    <string name="file_activity_title_list">列出 %1$s</string>
+    <string name="file_activity_title_stat">查看 %1$s</string>
+    <plurals name="file_activity_badge_lines">
+    <item quantity="other">%1$d 行</item>
+  </plurals>
+    <plurals name="file_activity_badge_matches">
+    <item quantity="other">%1$d 处</item>
+  </plurals>
+    <plurals name="file_activity_badge_files">
+    <item quantity="other">%1$d 个</item>
+  </plurals>
+    <plurals name="file_activity_badge_items">
+    <item quantity="other">%1$d 项</item>
+  </plurals>
+    <plurals name="file_activity_replacements">
+    <item quantity="other">%1$d 处替换</item>
+  </plurals>
+    <plurals name="file_activity_matched_files">
+    <item quantity="other">命中 %1$d 个文件</item>
+  </plurals>
+    <plurals name="file_activity_fold_lines">
+    <item quantity="other">省略 %1$d 行</item>
+  </plurals>
+    <plurals name="file_activity_fold_matches">
+    <item quantity="other">省略 %1$d 处匹配</item>
+  </plurals>
+    <plurals name="file_activity_fold_items">
+    <item quantity="other">省略 %1$d 项</item>
+  </plurals>
+    <string name="file_activity_open_full_diff">查看完整 Diff</string>
+    <string name="file_activity_open_full_content">查看完整内容</string>
+    <string name="file_activity_open_all_matches">查看全部匹配</string>
+    <string name="file_activity_open_all_items">查看全部条目</string>
+    <string name="file_activity_wrap_on">自动换行</string>
+    <string name="file_activity_wrap_off">横向滑动</string>
+    <string name="file_activity_truncated_notice">内容较长，仅保留头尾摘要片段</string>
+    <string name="file_activity_meta_path">路径</string>
+    <string name="file_activity_meta_kind">类型</string>
+    <string name="file_activity_meta_size">大小</string>
+    <string name="file_activity_meta_env">环境</string>
+    <string name="file_activity_kind_file">文件</string>
+    <string name="file_activity_copy_content">复制内容</string>
+    <string name="terminal_exit_code_badge">退出 %1$d</string>
+
+  <!-- 上下文压缩时间线胶囊与摘要抽屉 -->
+  <string name="compaction_view_summary_desc">查看压缩后的上下文摘要</string>
+  <string name="compaction_sheet_empty_legacy">该条历史压缩记录未保存摘要正文。</string>
+  <string name="compaction_sheet_footer_note">此摘要已替代较早对话继续发送给模型；原始历史仍保存在本机，可按需检索。</string>
+  <string name="ui_misc_compaction_failed">上下文压缩失败</string>
+  <string name="ui_misc_compaction_interrupted">上下文压缩已中断</string>
+  <string name="ui_misc_compaction_stopped">上下文压缩已停止</string>
+
+  <string name="settings_startup_conversation">启动时进入</string>
+  <string name="settings_startup_conversation_new">新建对话</string>
+  <string name="settings_startup_conversation_resume">上次对话</string>
 </resources>

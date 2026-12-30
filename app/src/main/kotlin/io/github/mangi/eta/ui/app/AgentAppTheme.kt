@@ -39,10 +39,12 @@ import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
 import io.github.mangi.eta.data.model.AppearanceUiStyle
 import io.github.mangi.eta.ui.components.DemandSceneBackdrop
+import io.github.mangi.eta.ui.components.LocalSteppedAnimationClock
 import io.github.mangi.eta.ui.components.EtaTopLayerHost
 import io.github.mangi.eta.ui.components.EtaTopLayerState
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
+import io.github.mangi.eta.ui.components.rememberSteppedAnimationClock
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -318,6 +320,7 @@ fun AgentAppTheme(
                 LocalDensity provides appDensity,
                 LocalContentColor provides themedMiuixColors.onBackground,
                 LocalAppearanceSettings provides appearance,
+                LocalSteppedAnimationClock provides rememberSteppedAnimationClock(),
                 LocalUiStyle provides appearance.uiStyle,
                 LocalTintedSurfacePalette provides tintedPalette,
                 LocalCouiDarkTheme provides isDark,

@@ -6,12 +6,6 @@ package io.github.mangi.eta.agent.browser.ported.ui.browser
 import io.github.mangi.eta.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,7 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -546,12 +540,12 @@ private fun ToolbarIcon(
 /** Globe icon with a spinning arc border when loading. */
 @Composable
 private fun BrowserAddressBarIcon(isLoading: Boolean, accent: Color) {
-    val transition = rememberInfiniteTransition(label = "addrIcon")
-    val angle by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing)),
-        label = "angle",
-    )
+    // 窗口共享 30fps 步进时钟（上游 3a226897）；仅加载时订阅。
+    val phase = if (isLoading) {
+        io.github.mangi.eta.ui.components.rememberSteppedPhase(1_000)
+    } else {
+        null
+    }
     Box(
         modifier = Modifier.size(24.dp),
         contentAlignment = Alignment.Center,
@@ -566,7 +560,7 @@ private fun BrowserAddressBarIcon(isLoading: Boolean, accent: Color) {
             CircularProgressIndicator(
                 modifier = Modifier
                     .size(22.dp)
-                    .rotate(angle),
+                    .graphicsLayer { rotationZ = (phase?.value ?: 0f) * 360f },
                 color = accent,
                 strokeWidth = 1.5.dp,
             )
@@ -577,11 +571,12 @@ private fun BrowserAddressBarIcon(isLoading: Boolean, accent: Color) {
 /** Breathing-light overlay shown when the agent is controlling the browser. */
 @Composable
 private fun AgentBrowsingOverlay(accent: Color, onTakeover: () -> Unit) {
-    val transition = rememberInfiniteTransition(label = "breathing")
-    val breathingAlpha by transition.animateFloat(
-        initialValue = 0.3f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
-        label = "breathingAlpha",
+    val breathing = requireNotNull(
+        io.github.mangi.eta.ui.components.rememberDrawPhasePulse(
+            active = true,
+            minAlpha = 0.3f,
+            periodMs = 3_000,
+        ),
     )
 
     Box(
@@ -600,7 +595,8 @@ private fun AgentBrowsingOverlay(accent: Color, onTakeover: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .background(accent.copy(alpha = breathingAlpha), CircleShape),
+                    .graphicsLayer { alpha = breathing.value }
+                .background(accent, CircleShape),
             )
             Spacer(Modifier.width(12.dp))
             Text(

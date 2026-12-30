@@ -8,6 +8,8 @@ import io.github.mangi.eta.ui.model.canAppendAssistantAfterTerminalOrdering
 import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.isSteerSupplement
 
@@ -277,8 +279,11 @@ internal class AgentSpeechPrefaceCache(
     }
 }
 
-/** Same class: resume/retry filtering and work classification see an identical kind. */
+/** Same class: work classification sees an identical kind. */
 private fun AgentChatMessageUi.isWorkPayloadOf(current: AgentChatMessageUi): Boolean =
     (this is ThinkingMessageUi && current is ThinkingMessageUi) ||
         (this is ToolActivityMessageUi && current is ToolActivityMessageUi && toolName == current.toolName) ||
-        (this is ToolSummaryMessageUi && current is ToolSummaryMessageUi)
+        (this is ToolSummaryMessageUi && current is ToolSummaryMessageUi) ||
+        // 重试 running→recovered 是同 id 的 payload 变化，分组不变。
+        (this is SystemNoticeMessageUi && current is SystemNoticeMessageUi &&
+            code == SystemNoticeCode.ModelRetry && current.code == SystemNoticeCode.ModelRetry)

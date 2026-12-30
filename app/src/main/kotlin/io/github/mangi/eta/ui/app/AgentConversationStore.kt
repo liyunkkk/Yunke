@@ -32,6 +32,7 @@ import io.github.mangi.eta.ui.model.ErrorReconnectMessageUi
 import io.github.mangi.eta.ui.model.ErrorReconnectStatus
 import io.github.mangi.eta.ui.model.ConversationTokenUsageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.ModelRetryInfoUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -54,6 +55,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
+import org.json.JSONObject
 
 internal object AgentConversationStore {
     private val json = Json {
@@ -74,12 +76,31 @@ internal object AgentConversationStore {
         val legacyEmptyPlaceholderIds: Set<String> = emptySet(),
     )
 
+    /** 启动或重载会话快照时的初始选区策略（移植上游 c2c3a306）。 */
+    sealed interface InitialSelection {
+        /**
+         * 恢复库中持久化的上次选中会话。选区行不存在代表退出前停在主动新建的
+         * 空白对话，保持空白；选区指向已删除/旧占位会话时回退最近一条（YuNke 原行为）。
+         */
+        data object Persisted : InitialSelection
+
+        /** 直接进入空白新对话，跳过历史会话正文与上下文反序列化。 */
+        data object Blank : InitialSelection
+
+        /** 恢复指定会话（用于系统后台回收重建），不存在时回到空白新对话。 */
+        data class Specific(val conversationId: String) : InitialSelection
+    }
+
     private val saveMutex = Mutex()
 
-    fun load(context: Context, selectedOnly: Boolean = false): Snapshot =
+    fun load(
+        context: Context,
+        selectedOnly: Boolean = false,
+        initialSelection: InitialSelection = InitialSelection.Persisted,
+    ): Snapshot =
         runBlocking(Dispatchers.IO) {
             EtaDatabase.get(context.applicationContext).withTransaction {
-                loadSnapshot(context.applicationContext, selectedOnly)
+                loadSnapshot(context.applicationContext, selectedOnly, initialSelection)
             }
         }
 
@@ -213,9 +234,9 @@ internal object AgentConversationStore {
                     .sortedByDescending { (id, _) -> updatedAt[id] ?: 0L }
 
                 val storedIds = sorted.mapTo(mutableSetOf()) { it.key }
-                val selected = selectedConversationId
-                    ?.takeIf { it in storedIds }
-                    ?: sorted.firstOrNull()?.key
+                // selectedConversationId == null 代表用户主动停在未落盘的新建空对话；
+                // 清空 conversation_state 而非回写最近历史会话，才能记住空对话选区。
+                val selected = selectedConversationId?.takeIf { it in storedIds }
                 val now = System.currentTimeMillis()
                 val conversations = sorted.map { (id, state) ->
                     ConversationEntity(
@@ -603,7 +624,11 @@ internal object AgentConversationStore {
         }
     }
 
-    private suspend fun loadSnapshot(context: Context, selectedOnly: Boolean): Snapshot {
+    private suspend fun loadSnapshot(
+        context: Context,
+        selectedOnly: Boolean,
+        initialSelection: InitialSelection,
+    ): Snapshot {
         val dao = EtaDatabase.get(context).conversationDao()
         val conversations = dao.conversations()
         if (conversations.isEmpty()) {
@@ -623,9 +648,23 @@ internal object AgentConversationStore {
         val createdAt = mutableMapOf<String, Long>()
 
         val legacyEmptyIds = legacyEmptyPlaceholderIds(context, dao, conversations)
-        val selected = dao.state()?.selectedConversationId
-            ?.takeIf { id -> id !in legacyEmptyIds && conversations.any { it.id == id } }
-            ?: conversations.firstOrNull { it.id !in legacyEmptyIds }?.id
+        fun validId(id: String?): String? =
+            id?.takeIf { candidate ->
+                candidate !in legacyEmptyIds && conversations.any { it.id == candidate }
+            }
+        val selected = when (initialSelection) {
+            InitialSelection.Blank -> null
+            is InitialSelection.Specific -> validId(initialSelection.conversationId)
+            InitialSelection.Persisted -> {
+                val persisted = dao.state()
+                when {
+                    // 无选区行 = 退出前主动新建的空白对话（save 已清空），保持空白。
+                    persisted == null -> null
+                    else -> validId(persisted.selectedConversationId)
+                        ?: conversations.firstOrNull { it.id !in legacyEmptyIds }?.id
+                }
+            }
+        }
         conversations.forEach { conversation ->
             states[conversation.id] = loadConversationState(context, dao, conversation, !selectedOnly || conversation.id == selected)
             titles[conversation.id] = conversation.title
@@ -713,6 +752,12 @@ internal object AgentConversationStore {
                 sortIndex = sortIndex,
                 type = TYPE_SYSTEM_NOTICE,
                 content = code.wireValue,
+                // 重试计数复用空闲的 argumentsSummary 列持久化，无需数据库迁移。
+                argumentsSummary = if (code == SystemNoticeCode.ModelRetry) {
+                    encodeRetryPayload(retryInfo)
+                } else {
+                    null
+                },
                 resultSummary = detail,
                 renderMarkdown = false,
             )
@@ -820,7 +865,16 @@ internal object AgentConversationStore {
                     status = ErrorReconnectStatus.Failed,
                     reasonDetail = resultSummary.orEmpty(),
                     isReconnect = false,
-                ) else SystemNoticeMessageUi(id = id, code = code, detail = resultSummary)
+                ) else SystemNoticeMessageUi(
+                    id = id,
+                    code = code,
+                    detail = resultSummary,
+                    retryInfo = if (code == SystemNoticeCode.ModelRetry) {
+                        decodeRetryPayload(argumentsSummary)
+                    } else {
+                        null
+                    },
+                )
             }
 
             TYPE_ERROR_RECONNECT -> AgentErrorReconnectCodec.decode(id, content)
@@ -874,6 +928,34 @@ internal object AgentConversationStore {
             else -> null
         }
 
+    private fun encodeRetryPayload(info: ModelRetryInfoUi?): String? {
+        info ?: return null
+        if (info.attempt <= 0 && info.maxAttempts <= 0) return null
+        return JSONObject().apply {
+            put("schema", MODEL_RETRY_PAYLOAD_SCHEMA_V1)
+            put("attempt", info.attempt)
+            put("max_attempts", info.maxAttempts)
+            put("delay_ms", info.delayMs)
+            if (info.reasonCode.isNotBlank()) put("reason_code", info.reasonCode)
+            put("recovered", info.recovered)
+        }.toString()
+    }
+
+    private fun decodeRetryPayload(raw: String?): ModelRetryInfoUi? {
+        val text = raw?.trim().orEmpty()
+        if (!text.startsWith("{") || !text.contains("\"$MODEL_RETRY_PAYLOAD_SCHEMA_V1\"")) return null
+        val parsed = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        if (parsed.optString("schema") != MODEL_RETRY_PAYLOAD_SCHEMA_V1) return null
+        val attempt = parsed.optInt("attempt", 0).takeIf { it > 0 } ?: return null
+        return ModelRetryInfoUi(
+            attempt = attempt,
+            maxAttempts = parsed.optInt("max_attempts", 0).coerceAtLeast(0),
+            delayMs = parsed.optInt("delay_ms", 0).coerceAtLeast(0),
+            reasonCode = parsed.optString("reason_code").orEmpty(),
+            recovered = parsed.optBoolean("recovered", false),
+        )
+    }
+
     private fun String.toToolStatus(): ToolActivityStatusUi =
         runCatching { ToolActivityStatusUi.valueOf(this) }.getOrNull()
             ?.let { status ->
@@ -919,6 +1001,7 @@ internal object AgentConversationStore {
     private fun Long.toTokenColumn(): Int =
         coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
+    private const val MODEL_RETRY_PAYLOAD_SCHEMA_V1 = "eta_model_retry_v1"
     private const val TYPE_USER = "user"
     private const val TYPE_ASSISTANT = "assistant"
     private const val TYPE_SYSTEM_NOTICE = "system_notice"

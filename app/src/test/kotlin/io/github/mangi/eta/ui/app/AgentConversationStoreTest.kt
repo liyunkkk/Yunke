@@ -929,4 +929,89 @@ class AgentConversationStoreTest {
         assertEquals("assistant-bound", restored.conversationsById.getValue("conv-assistant").assistantId)
     }
 
+    @Test
+    fun blankSelectionClearsConversationStateAndSurvivesPersistedReload() = runBlocking {
+        val conv = AgentChatHomeUiState(
+            messages = listOf(UserMessageUi(id = "user-1", content = "上次对话")),
+            input = "",
+            isStreaming = false,
+            thinkingEnabled = false,
+        )
+        AgentConversationStore.save(
+            context = context,
+            selectedConversationId = "conv-1",
+            conversationsById = mapOf("conv-1" to conv),
+            titles = mapOf("conv-1" to "上次对话"),
+            updatedAt = mapOf("conv-1" to 10L),
+        )
+        assertEquals("conv-1", EtaDatabase.get(context).conversationDao().state()?.selectedConversationId)
+
+        // 模拟用户新建空白草稿后保存：应清空 conversation_state 而非回写成 conv-1。
+        AgentConversationStore.save(
+            context = context,
+            selectedConversationId = null,
+            conversationsById = mapOf("conv-1" to conv),
+            titles = mapOf("conv-1" to "上次对话"),
+            updatedAt = mapOf("conv-1" to 10L),
+        )
+        assertEquals(null, EtaDatabase.get(context).conversationDao().state())
+
+        val reloaded = AgentConversationStore.load(
+            context,
+            selectedOnly = true,
+            initialSelection = AgentConversationStore.InitialSelection.Persisted,
+        )
+        assertEquals(null, reloaded.selectedConversationId)
+        assertTrue("conv-1" in reloaded.conversationsById)
+        assertFalse(reloaded.conversationsById.getValue("conv-1").conversationContentLoaded)
+    }
+
+    @Test
+    fun initialSelectionBlankAndSpecificControlStartupLoading() = runBlocking {
+        val conv1 = AgentChatHomeUiState(
+            messages = listOf(UserMessageUi(id = "u1", content = "第一条")),
+            input = "",
+            isStreaming = false,
+            thinkingEnabled = false,
+        )
+        val conv2 = AgentChatHomeUiState(
+            messages = listOf(UserMessageUi(id = "u2", content = "第二条")),
+            input = "",
+            isStreaming = false,
+            thinkingEnabled = false,
+        )
+        AgentConversationStore.save(
+            context = context,
+            selectedConversationId = "conv-1",
+            conversationsById = mapOf("conv-1" to conv1, "conv-2" to conv2),
+            titles = mapOf("conv-1" to "会话一", "conv-2" to "会话二"),
+            updatedAt = mapOf("conv-1" to 2L, "conv-2" to 1L),
+        )
+
+        val blank = AgentConversationStore.load(
+            context,
+            selectedOnly = true,
+            initialSelection = AgentConversationStore.InitialSelection.Blank,
+        )
+        assertEquals(null, blank.selectedConversationId)
+        assertFalse(blank.conversationsById.getValue("conv-1").conversationContentLoaded)
+        assertFalse(blank.conversationsById.getValue("conv-2").conversationContentLoaded)
+        assertEquals("conv-1", EtaDatabase.get(context).conversationDao().state()?.selectedConversationId)
+
+        val specific = AgentConversationStore.load(
+            context,
+            selectedOnly = true,
+            initialSelection = AgentConversationStore.InitialSelection.Specific("conv-2"),
+        )
+        assertEquals("conv-2", specific.selectedConversationId)
+        assertTrue(specific.conversationsById.getValue("conv-2").conversationContentLoaded)
+        assertFalse(specific.conversationsById.getValue("conv-1").conversationContentLoaded)
+
+        val missing = AgentConversationStore.load(
+            context,
+            selectedOnly = true,
+            initialSelection = AgentConversationStore.InitialSelection.Specific("deleted"),
+        )
+        assertEquals(null, missing.selectedConversationId)
+    }
 }

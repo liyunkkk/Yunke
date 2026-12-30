@@ -64,6 +64,7 @@ import io.github.mangi.eta.core.AppFileLogger
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.model.AppUpdateOffer
 import io.github.mangi.eta.data.model.ImageGenSettings
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.repository.AppUpdateRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.ui.screens.imagegen.shortName
@@ -229,6 +230,31 @@ internal fun SettingsScreen(
             item(key = "section_conversation") {
                 SmallTitle("对话与连接")
                 Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                    WindowSpinnerPreference(
+                        title = stringResource(R.string.settings_startup_conversation),
+                        items = listOf(
+                            DropdownItem(text = stringResource(R.string.settings_startup_conversation_resume)),
+                            DropdownItem(text = stringResource(R.string.settings_startup_conversation_new)),
+                        ),
+                        selectedIndex = when (appSettings.startupConversationMode) {
+                            StartupConversationMode.RESUME_LAST -> 0
+                            StartupConversationMode.NEW_CONVERSATION -> 1
+                        },
+                        onSelectedIndexChange = { index ->
+                            val mode = when (index) {
+                                0 -> StartupConversationMode.RESUME_LAST
+                                1 -> StartupConversationMode.NEW_CONVERSATION
+                                else -> return@WindowSpinnerPreference
+                            }
+                            coroutineScope.launch {
+                                SettingsDataStore.setStartupConversationMode(mode)
+                            }
+                        },
+                        startAction = {
+                            PreferenceIcon(icon = Icons.Rounded.Refresh)
+                        },
+                    )
+                    RowDivider()
                     ArrowPreference(
                         title = stringResource(R.string.route_context_compression),
                         startAction = { PreferenceIcon(icon = Icons.Rounded.Compress) },

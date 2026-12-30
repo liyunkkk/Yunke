@@ -21,6 +21,26 @@ class SettingsTest {
     }
 
     @Test
+    fun startupConversationModeDefaultsToResumeLastAndParsesPersistedValues() {
+        // YuNke 原冷启动即恢复上次对话，默认值保持该行为。
+        assertEquals(StartupConversationMode.RESUME_LAST, Settings().startupConversationMode)
+        assertEquals(
+            StartupConversationMode.RESUME_LAST,
+            StartupConversationMode.fromPersistedValue(null),
+        )
+        assertEquals(
+            StartupConversationMode.RESUME_LAST,
+            StartupConversationMode.fromPersistedValue("unknown_future_mode"),
+        )
+        assertEquals(
+            StartupConversationMode.NEW_CONVERSATION,
+            StartupConversationMode.fromPersistedValue(
+                StartupConversationMode.NEW_CONVERSATION.persistedValue,
+            ),
+        )
+    }
+
+    @Test
     fun appearanceUsesBackwardCompatibleDefaults() {
         assertEquals(AppearanceSettings(), Settings().appearance)
     }

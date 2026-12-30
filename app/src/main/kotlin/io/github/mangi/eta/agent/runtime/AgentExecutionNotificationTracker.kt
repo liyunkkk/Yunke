@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.SystemClock
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 
 internal class AgentExecutionNotificationTracker(
     private val context: Context,
@@ -76,7 +77,14 @@ internal class AgentExecutionNotificationTracker(
         }
 
         internal fun formatToolPreview(command: String?, argsPreview: String): String {
-            val raw = if (!command.isNullOrBlank()) command.trim() else argsPreview.trim()
+            // 文件活动载荷是内部 JSON，通知里只显示单行摘要。
+            FileActivityPayload.decode(command)?.oneLineSummary()
+                ?.takeIf { it.isNotBlank() }?.let { return it }
+            val raw = if (!command.isNullOrBlank() && !FileActivityPayload.isEncoded(command)) {
+                command.trim()
+            } else {
+                argsPreview.trim()
+            }
             if (raw.isBlank()) return ""
             val clean = raw.replace("\n", " ").replace("\r", " ").trim()
             return if (clean.length > MAX_SINGLE_LINE_CHARS) {
@@ -191,7 +199,12 @@ internal class AgentExecutionNotificationTracker(
                 val detailText = inputPreview.ifBlank { context.getString(R.string.execution_phase_tool_generic) }
                 val expandedText = buildString {
                     append(context.getString(R.string.execution_phase_tool, friendlyName))
-                    if (event.command?.isNotBlank() == true) {
+                    val fileSummary = FileActivityPayload.decode(event.command)?.oneLineSummary()
+                    if (fileSummary != null) {
+                        append("\n").append(fileSummary)
+                    } else if (event.command?.isNotBlank() == true &&
+                        !FileActivityPayload.isEncoded(event.command)
+                    ) {
                         append("\n$ ").append(event.command.trim())
                     } else if (event.argsPreview.isNotBlank()) {
                         append("\n").append(event.argsPreview.trim())

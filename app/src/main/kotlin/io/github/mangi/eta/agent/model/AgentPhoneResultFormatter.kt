@@ -43,21 +43,21 @@ internal object AgentPhoneResultFormatter {
         val items = json.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return "未找到可用日历"
-        return "找到 $count 个可用日历" + if (json.opt("has_more") == true) " · 还有更多" else ""
+        return "找到 $count 个可用日历"
     }
 
     private fun alarmCount(json: JSONObject): String? {
         val items = json.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return "暂无闹钟"
-        return "找到 $count 个闹钟" + if (json.opt("has_more") == true) " · 还有更多" else ""
+        return "找到 $count 个闹钟"
     }
 
     private fun timerCount(json: JSONObject): String? {
         val items = json.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return "暂无活跃计时器"
-        return "找到 $count 个计时器" + if (json.opt("has_more") == true) " · 还有更多" else ""
+        return "找到 $count 个计时器"
     }
 
     private fun alarmTime(json: JSONObject?): String? {

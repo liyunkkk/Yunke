@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +59,10 @@ internal fun ContextCompactedSummarySheet(
     onDismiss: () -> Unit,
     title: String = stringResource(R.string.context_compacted_summary_title),
     compressorLabel: String = "",
+    // 压缩摘要专用：覆盖消息数与 Markdown 排版（上游 8e59bee1）。
+    // 错误诊断等复用方保持纯文本，避免诊断内容被 Markdown 改写。
+    compactedCount: Int = 0,
+    renderMarkdown: Boolean = false,
 ) {
     val subtitle = compressorLabel.trim()
     val view = LocalView.current
@@ -126,7 +131,7 @@ internal fun ContextCompactedSummarySheet(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 ) {
-                    IconButton(
+                    if (summary.isNotBlank()) IconButton(
                         onClick = {
                             TouchHaptics.click(view)
                             @Suppress("DEPRECATION")
@@ -200,12 +205,45 @@ internal fun ContextCompactedSummarySheet(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SelectionContainer {
+                    if (compactedCount > 0) {
                         Text(
-                            text = summary,
-                            style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onSurface,
+                            text = pluralStringResource(
+                                R.plurals.context_compacted_messages,
+                                compactedCount,
+                                compactedCount,
+                            ),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    when {
+                        summary.isBlank() -> Text(
+                            text = stringResource(R.string.compaction_sheet_empty_legacy),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        renderMarkdown -> SelectionContainer {
+                            io.github.mangi.eta.ui.markdown.DocumentStaticMarkdown(
+                                content = summary,
+                                modifier = Modifier.fillMaxWidth(),
+                                tone = io.github.mangi.eta.ui.markdown.MarkdownTone.Answer,
+                            )
+                        }
+                        else -> SelectionContainer {
+                            Text(
+                                text = summary,
+                                style = MiuixTheme.textStyles.body1,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    if (renderMarkdown) {
+                        Text(
+                            text = stringResource(R.string.compaction_sheet_footer_note),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f),
                         )
                     }
                 }

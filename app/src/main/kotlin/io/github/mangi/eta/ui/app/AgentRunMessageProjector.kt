@@ -8,7 +8,10 @@ import io.github.mangi.eta.ui.model.incrementalSnapshot
 import io.github.mangi.eta.ui.model.mapPreservingSnapshot
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ErrorReconnectMessageUi
+import io.github.mangi.eta.ui.model.ContextCompactedMessageUi
 import io.github.mangi.eta.ui.model.ErrorReconnectStatus
+import io.github.mangi.eta.ui.model.ModelRetryInfoUi
+import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.errorReconnectMessageId
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -18,6 +21,8 @@ import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 
 internal class AgentRunMessageProjector(
+    // nowEpochMs 放在首位：既有尾随 lambda 构造仍绑定最后一个 nowElapsedRealtime。
+    private val nowEpochMs: () -> Long = { System.currentTimeMillis() },
     private val nowElapsedRealtime: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     private val thinkingStartedAt = mutableMapOf<String, Long>()
@@ -134,13 +139,91 @@ internal class AgentRunMessageProjector(
         val finalized = finalizeTextRound(
             runId, event.round, finalizeThinkingRound(runId, event.round, messages),
         )
+        val previousIndex = finalized.indexOfLast { message ->
+            message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                message.id.startsWith("assistant-$runId-retry-")
+        }
+        val previous = finalized.getOrNull(previousIndex) as? SystemNoticeMessageUi
+        val targetId = "assistant-$runId-retry-${event.round}"
+        if (previous != null && previous.id == targetId && previous.running &&
+            previous.retryInfo?.let { info ->
+                info.attempt == event.attempt && info.maxAttempts == event.maxAttempts &&
+                    info.delayMs == event.delayMs && info.reasonCode == event.reasonCode &&
+                    !info.recovered
+            } == true
+        ) {
+            return finalized
+        }
+        // 同一次恢复窗口（中间未出现新工具调用、压缩、重连或用户输入）内的连续重试
+        // 原地合并为单条节点，不腰斩思考与工具链。
+        val canMerge = previous != null && previousIndex >= 0 &&
+            finalized.subList(previousIndex + 1, finalized.size).none { it.breaksRetryWindow() } &&
+            (previous.id == targetId || previous.running ||
+                (previous.retryInfo != null && event.attempt > previous.retryInfo.attempt))
         val notice = SystemNoticeMessageUi(
-            id = "assistant-$runId-retry-${event.round}",
+            id = targetId,
             code = SystemNoticeCode.ModelRetry,
             detail = event.displayMessage,
+            running = true,
+            retryInfo = ModelRetryInfoUi(
+                attempt = event.attempt,
+                maxAttempts = event.maxAttempts,
+                delayMs = event.delayMs,
+                reasonCode = event.reasonCode,
+                scheduledAtEpochMs = nowEpochMs(),
+                recovered = false,
+            ),
         )
-        return finalized.filterNot { it.id == notice.id } + notice
+        return if (canMerge) {
+            finalized.filterNot { it.id == previous.id || it.id == notice.id } + notice
+        } else {
+            finalized.filterNot { it.id == notice.id } + notice
+        }
     }
+
+    /** 响应头/正文块/成功终态到达：进行中的重试收束为「重试 N 次后恢复」。 */
+    fun markModelRetryRecovered(
+        runId: String,
+        messages: List<AgentChatMessageUi>,
+    ): List<AgentChatMessageUi> = updateRunningModelRetries(runId, messages) { message ->
+        message.copy(running = false, retryInfo = message.retryInfo?.copy(recovered = true))
+    }
+
+    /** 失败/停止终态：只停止进行中状态，不误标为已恢复。 */
+    fun stopRunningModelRetries(
+        runId: String,
+        messages: List<AgentChatMessageUi>,
+    ): List<AgentChatMessageUi> = updateRunningModelRetries(runId, messages) { message ->
+        message.copy(running = false)
+    }
+
+    private fun updateRunningModelRetries(
+        runId: String,
+        messages: List<AgentChatMessageUi>,
+        transform: (SystemNoticeMessageUi) -> SystemNoticeMessageUi,
+    ): List<AgentChatMessageUi> {
+        val prefix = "assistant-$runId-retry-"
+        if (messages.none { message ->
+                message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                    message.id.startsWith(prefix) && message.running
+            }
+        ) {
+            return messages
+        }
+        return messages.map { message ->
+            if (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                message.id.startsWith(prefix) && message.running
+            ) {
+                transform(message)
+            } else {
+                message
+            }
+        }
+    }
+
+    private fun AgentChatMessageUi.breaksRetryWindow(): Boolean =
+        this is UserMessageUi || this is ToolActivityMessageUi || this is ToolSummaryMessageUi ||
+            this is ContextCompactedMessageUi || this is ErrorReconnectMessageUi
 
     /** Progress updates replace one row in place; only a new disconnection creates a boundary. */
     fun reconnectChanged(
@@ -194,7 +277,7 @@ internal class AgentRunMessageProjector(
         reasonCode: String = "",
         round: Int = 0,
     ): List<AgentChatMessageUi> {
-        val finalized = finalizeRun(runId, messages).filterNot {
+        val finalized = stopRunningModelRetries(runId, finalizeRun(runId, messages)).filterNot {
             it is AgentMessageUi && isAssistantMessageForRun(it.id, runId) && it.content.isBlank()
         }
         val claimedId = claimedReconnectIds[runId]
@@ -233,7 +316,7 @@ internal class AgentRunMessageProjector(
     /** Manual cancellation is stopped, never succeeded. Pause alone must not call this. */
     fun runStopped(runId: String, messages: List<AgentChatMessageUi>): List<AgentChatMessageUi> {
         val claimedId = claimedReconnectIds[runId]
-        return finalizeRun(runId, messages).map { message ->
+        return stopRunningModelRetries(runId, finalizeRun(runId, messages)).map { message ->
             if (message is ErrorReconnectMessageUi && message.status == ErrorReconnectStatus.Running &&
                 (message.runId == runId || message.id == claimedId)
             ) message.copy(status = ErrorReconnectStatus.Stopped) else message
@@ -473,7 +556,10 @@ internal class AgentRunMessageProjector(
     /** 终态不依赖各块结束事件全部到齐；缺少工具结果时只能标为未知，不能推断执行成功。 */
     fun finalizeRun(runId: String, messages: List<AgentChatMessageUi>): List<AgentChatMessageUi> {
         seal(runId)
-        val finalized = finalizeText(runId, finalizeThinking(runId, messages)).map { message ->
+        val finalized = stopRunningModelRetries(
+            runId,
+            finalizeText(runId, finalizeThinking(runId, messages)),
+        ).map { message ->
             if (
                 message is ToolActivityMessageUi &&
                 message.id.startsWith("$runId-tool-") &&
@@ -861,6 +947,14 @@ internal class AgentRunMessageProjector(
         }
         return messages.map { message ->
             when {
+                // 新的可见正文/思考块意味着响应已恢复，重试节点原地收束。
+                message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry &&
+                    message.id.startsWith("assistant-$runId-retry-") && message.running ->
+                    message.copy(
+                        running = false,
+                        retryInfo = message.retryInfo?.copy(recovered = true),
+                    )
+
                 message is AgentMessageUi &&
                     message.isStreaming &&
                     isAssistantMessageForRound(message.id, runId, round) &&

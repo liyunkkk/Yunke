@@ -695,6 +695,23 @@
   <string name="work_completed">Analysis complete</string>
   <string name="work_collapse">Collapse work details</string>
   <string name="work_expand">Expand work details</string>
+  <string name="work_retry_countdown">%1$s, retrying in %2$ds (%3$d/%4$d)</string>
+  <string name="work_retry_now">%1$s, retrying (%2$d/%3$d)</string>
+  <plurals name="work_retry_recovered">
+    <item quantity="one">Recovered after %d retry</item>
+    <item quantity="other">Recovered after %d retries</item>
+  </plurals>
+  <plurals name="work_retry_unrecovered">
+    <item quantity="one">Retried %d time</item>
+    <item quantity="other">Retried %d times</item>
+  </plurals>
+  <string name="work_retry_reason_timeout">Request timed out</string>
+  <string name="work_retry_reason_rate_limit">Rate limited</string>
+  <string name="work_retry_reason_overloaded">Service busy</string>
+  <string name="work_retry_reason_server">Server error</string>
+  <string name="work_retry_reason_connection">Connection interrupted</string>
+  <string name="work_retry_meta_attempt">Attempt %1$d/%2$d</string>
+  <string name="work_retry_meta_backoff">Backoff %1$ds</string>
   <string name="copy_copied">Copied</string>
   <string name="copy_answer">Copy answer</string>
   <string name="ui_branch_conversation">Branch</string>
@@ -1766,4 +1783,82 @@
   <string name="at_panel_section_mcp">MCP servers</string>
   <string name="at_panel_mcp_hint">Prefer this MCP server for this turn</string>
   <string name="at_panel_no_match">No matching conversations, files, or MCP servers</string>
+    <string name="trace_res_no_matches">No matches found</string>
+    <string name="trace_res_truncated">Truncated</string>
+    <string name="trace_list_separator">, </string>
+    <string name="trace_file_dir_empty">Directory is empty</string>
+    <string name="trace_file_no_files">No matching files found</string>
+    <string name="trace_file_kind_dir">Directory</string>
+    <string name="trace_file_kind_symlink">Symbolic link</string>
+    <string name="trace_file_kind_other">Other file type</string>
+    <string name="file_activity_title_edit">Edit %1$s</string>
+    <string name="file_activity_title_write">Write %1$s</string>
+    <string name="file_activity_title_append">Append %1$s</string>
+    <string name="file_activity_title_read">Read %1$s</string>
+    <string name="file_activity_title_grep">Search \"%1$s\"</string>
+    <string name="file_activity_title_glob">Find %1$s</string>
+    <string name="file_activity_title_list">List %1$s</string>
+    <string name="file_activity_title_stat">Inspect %1$s</string>
+    <plurals name="file_activity_badge_lines">
+    <item quantity="one">%1$d line</item>
+    <item quantity="other">%1$d lines</item>
+  </plurals>
+    <plurals name="file_activity_badge_matches">
+    <item quantity="one">%1$d hit</item>
+    <item quantity="other">%1$d hits</item>
+  </plurals>
+    <plurals name="file_activity_badge_files">
+    <item quantity="one">%1$d file</item>
+    <item quantity="other">%1$d files</item>
+  </plurals>
+    <plurals name="file_activity_badge_items">
+    <item quantity="one">%1$d item</item>
+    <item quantity="other">%1$d items</item>
+  </plurals>
+    <plurals name="file_activity_replacements">
+    <item quantity="one">%1$d replacement</item>
+    <item quantity="other">%1$d replacements</item>
+  </plurals>
+    <plurals name="file_activity_matched_files">
+    <item quantity="one">In %1$d file</item>
+    <item quantity="other">In %1$d files</item>
+  </plurals>
+    <plurals name="file_activity_fold_lines">
+    <item quantity="one">%1$d line hidden</item>
+    <item quantity="other">%1$d lines hidden</item>
+  </plurals>
+    <plurals name="file_activity_fold_matches">
+    <item quantity="one">%1$d match hidden</item>
+    <item quantity="other">%1$d matches hidden</item>
+  </plurals>
+    <plurals name="file_activity_fold_items">
+    <item quantity="one">%1$d item hidden</item>
+    <item quantity="other">%1$d items hidden</item>
+  </plurals>
+    <string name="file_activity_open_full_diff">View full diff</string>
+    <string name="file_activity_open_full_content">View full content</string>
+    <string name="file_activity_open_all_matches">View all matches</string>
+    <string name="file_activity_open_all_items">View all items</string>
+    <string name="file_activity_wrap_on">Wrap lines</string>
+    <string name="file_activity_wrap_off">Scroll horizontally</string>
+    <string name="file_activity_truncated_notice">Content truncated to head and tail excerpts</string>
+    <string name="file_activity_meta_path">Path</string>
+    <string name="file_activity_meta_kind">Type</string>
+    <string name="file_activity_meta_size">Size</string>
+    <string name="file_activity_meta_env">Environment</string>
+    <string name="file_activity_kind_file">File</string>
+    <string name="file_activity_copy_content">Copy content</string>
+    <string name="terminal_exit_code_badge">Exit %1$d</string>
+
+    <!-- Context compaction timeline marker & summary sheet -->
+    <string name="compaction_view_summary_desc">View compacted context summary</string>
+    <string name="compaction_sheet_empty_legacy">Summary text was not stored for this older compaction record.</string>
+    <string name="compaction_sheet_footer_note">This summary replaces earlier turns sent to the model. Full history remains stored locally and searchable on demand.</string>
+    <string name="ui_misc_compaction_failed">Context compaction failed</string>
+    <string name="ui_misc_compaction_interrupted">Context compaction interrupted</string>
+    <string name="ui_misc_compaction_stopped">Context compaction stopped</string>
+
+    <string name="settings_startup_conversation">On app launch</string>
+    <string name="settings_startup_conversation_new">New conversation</string>
+    <string name="settings_startup_conversation_resume">Last conversation</string>
 </resources>

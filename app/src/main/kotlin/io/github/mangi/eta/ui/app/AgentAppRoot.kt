@@ -161,7 +161,7 @@ internal fun AgentAppRoot(
         }
     }
     val navigator = remember(backStack) { AgentNavigator(backStack) }
-    val appViewModel = viewModel<AgentAppViewModel>()
+    val appViewModel = viewModel<AgentAppViewModel>(factory = AgentAppViewModel.Factory)
     val agentState = appViewModel.state
     val subAgentOwner = agentState.subAgentConfigOwner
     val subAgentEditor = remember(agentState, subAgentOwner) { agentState.subAgentEditor(subAgentOwner) }

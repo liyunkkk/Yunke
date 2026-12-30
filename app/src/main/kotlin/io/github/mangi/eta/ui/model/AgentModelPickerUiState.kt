@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ProviderSetting
@@ -246,7 +247,10 @@ internal fun countLiveMessageTokens(message: AgentChatMessageUi): Int =
         is ToolActivityMessageUi -> {
             val text = buildString {
                 if (message.argumentsSummary.isNotBlank()) append(message.argumentsSummary)
-                message.command?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
+                // 文件活动载荷不进模型上下文，估算只计其单行摘要。
+                (FileActivityPayload.decode(message.command)?.oneLineSummary()
+                    ?: message.command)?.takeIf { it.isNotBlank() }
+                    ?.let { append("\n").append(it) }
                 message.resultSummary?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
             }
             if (text.isBlank()) 0 else AgentContextBudget.countCurrentTurn(text, emptyList())

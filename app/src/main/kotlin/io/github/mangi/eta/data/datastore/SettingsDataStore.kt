@@ -22,6 +22,7 @@ import io.github.mangi.eta.data.model.AppearanceTopBarBlurStyle
 import io.github.mangi.eta.data.model.AppearanceUiStyle
 import io.github.mangi.eta.data.model.ErrorReconnectPolicy
 import io.github.mangi.eta.data.model.Settings
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.repository.ConversationUsageTotals
 import io.github.mangi.eta.data.repository.ModelUsageDelta
 import java.io.File
@@ -78,6 +79,7 @@ internal object SettingsDataStore {
     private val SELECTED_TRANSLATION_MODEL_ID =
         stringPreferencesKey("selected_translation_model_id")
     private val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
+    private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
     private val FILE_LOGGING_ENABLED = booleanPreferencesKey("file_logging_enabled")
     private val LINUX_DISTRIBUTION = stringPreferencesKey("linux_distribution")
     private val APPEARANCE_UI_STYLE = stringPreferencesKey("appearance_ui_style")
@@ -209,6 +211,7 @@ internal object SettingsDataStore {
             )
             prefs.putOrRemove(SELECTED_TRANSLATION_MODEL_ID, updated.selectedTranslationModelId)
             prefs[MEMORY_ENABLED] = updated.memoryEnabled
+            prefs[STARTUP_CONVERSATION_MODE] = updated.startupConversationMode.persistedValue
             prefs[FILE_LOGGING_ENABLED] = updated.fileLoggingEnabled
             // Unrelated settings edits must not downgrade an unknown/future choice.
             if (updated.errorReconnectPolicy != current.errorReconnectPolicy) {
@@ -244,6 +247,13 @@ internal object SettingsDataStore {
 
     fun memoryEnabledFlow(): Flow<Boolean> =
         settingsFlow().map { it.memoryEnabled }.distinctUntilChanged()
+
+    fun startupConversationModeFlow(): Flow<StartupConversationMode> =
+        settingsFlow().map { it.startupConversationMode }.distinctUntilChanged()
+
+    suspend fun setStartupConversationMode(mode: StartupConversationMode) {
+        updateSettings { it.copy(startupConversationMode = mode) }
+    }
 
     fun fileLoggingEnabledFlow(): Flow<Boolean> =
         settingsFlow().map { it.fileLoggingEnabled }.distinctUntilChanged()
@@ -358,6 +368,7 @@ internal object SettingsDataStore {
             selectedProviderId = settings.selectedProviderId,
             selectedModelId = settings.selectedModelId,
             memoryEnabled = settings.memoryEnabled,
+            startupConversationMode = settings.startupConversationMode.persistedValue,
             fileLoggingEnabled = settings.fileLoggingEnabled,
             errorReconnectPolicy = prefs[ERROR_RECONNECT_POLICY],
             errorReconnectPolicyVersion = prefs[ERROR_RECONNECT_POLICY_VERSION],
@@ -395,6 +406,11 @@ internal object SettingsDataStore {
             prefs.putOrRemove(SELECTED_PROVIDER_ID, snapshot.selectedProviderId)
             prefs.putOrRemove(SELECTED_MODEL_ID, snapshot.selectedModelId)
             prefs[MEMORY_ENABLED] = snapshot.memoryEnabled
+            // 旧备份无此字段时保留现值；有值（含未知未来值）按解析结果写入。
+            snapshot.startupConversationMode?.let { value ->
+                prefs[STARTUP_CONVERSATION_MODE] =
+                    StartupConversationMode.fromPersistedValue(value).persistedValue
+            }
             prefs[FILE_LOGGING_ENABLED] = snapshot.fileLoggingEnabled
             prefs[ERROR_RECONNECT_POLICY] =
                 ErrorReconnectPolicy.fromStoredSettings(
@@ -698,6 +714,9 @@ internal object SettingsDataStore {
         selectedTranslationProviderId = this[SELECTED_TRANSLATION_PROVIDER_ID],
         selectedTranslationModelId = this[SELECTED_TRANSLATION_MODEL_ID],
         memoryEnabled = this[MEMORY_ENABLED] ?: true,
+        startupConversationMode = StartupConversationMode.fromPersistedValue(
+            this[STARTUP_CONVERSATION_MODE],
+        ),
         fileLoggingEnabled = this[FILE_LOGGING_ENABLED] ?: true,
         errorReconnectPolicy = ErrorReconnectPolicy.fromStoredSettings(
             this[ERROR_RECONNECT_POLICY], this[ERROR_RECONNECT_POLICY_VERSION],
@@ -759,6 +778,8 @@ internal data class EtaSettingsBackup(
     val selectedProviderId: String? = null,
     val selectedModelId: String? = null,
     val memoryEnabled: Boolean = true,
+    // Absent in an older backup means preserve the current startup choice.
+    val startupConversationMode: String? = null,
     val fileLoggingEnabled: Boolean = true,
     val linuxDistribution: String? = null,
     val linuxBackends: Map<String, String> = emptyMap(),

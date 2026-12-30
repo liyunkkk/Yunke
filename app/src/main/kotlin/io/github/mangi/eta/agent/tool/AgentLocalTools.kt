@@ -555,7 +555,7 @@ internal class AgentLocalTools(
                 "terminal" -> textResult(terminalTool { terminal(args) })
                 "run_command" -> textResult(terminalTool { runCommand(args) })
                 "read_file", "write_file", "list_directory", "edit_file", "stat_file", "glob_files", "grep_files" ->
-                    textResult(terminalTool { terminalController.executeFileTool(toolCall.name, args) })
+                    terminalToolResult { terminalController.executeFileToolResult(toolCall.name, args) }
                 "todowrite" -> textResult(todoWrite(args))
                 "memory_get" -> textResult(memoryGet(args))
                 "memory_write" -> textResult(memoryWrite(args))
@@ -633,6 +633,19 @@ internal class AgentLocalTools(
         if (skillAuthorizationChanged.get() || skillTreeMutationUncertain.get()) return errorResult("NEXT_TURN_REQUIRED", "本轮技能授权已撤销，终端会话已关闭；请开启下一轮任务")
         if (!terminalToolsEnabled()) {
             return errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具")
+        }
+        return block()
+    }
+
+    private fun terminalToolResult(
+        block: () -> AgentModelClient.ToolResult,
+    ): AgentModelClient.ToolResult {
+        liveSkillEntries()
+        if (skillAuthorizationChanged.get() || skillTreeMutationUncertain.get()) {
+            return textResult(errorResult("NEXT_TURN_REQUIRED", "本轮技能授权已撤销，终端会话已关闭；请开启下一轮任务"))
+        }
+        if (!terminalToolsEnabled()) {
+            return textResult(errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具"))
         }
         return block()
     }

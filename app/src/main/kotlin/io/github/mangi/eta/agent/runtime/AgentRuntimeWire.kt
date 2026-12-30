@@ -9,7 +9,9 @@ import io.github.mangi.eta.agent.question.AgentQuestionReceipt
 import io.github.mangi.eta.agent.question.AgentQuestionStatus
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import io.github.mangi.eta.agent.model.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentContextCompactor
 import io.github.mangi.eta.data.model.CustomBody
@@ -916,7 +918,16 @@ internal object AgentRuntimeWire {
                 putString("tool_call_id", event.toolCallId)
                 putString("name", event.name)
                 putString("args_preview", event.argsPreview)
-                event.command?.let { putString("command", it) }
+                event.command?.let { raw ->
+                    // 文件活动载荷在跨进程前按预算收缩，避免 Binder 载荷膨胀。
+                    val safeCommand = if (event.name in AgentFileToolCatalog.names) {
+                        FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                            ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                    } else {
+                        raw
+                    }
+                    putString("command", safeCommand)
+                }
             }
 
             is AgentEvent.ToolFinished -> {
@@ -928,7 +939,15 @@ internal object AgentRuntimeWire {
                 putInt("image_count", event.imageCount)
                 putInt("image_bytes", event.imageBytes)
                 event.success?.let { putBoolean("success", it) }
-                event.command?.let { putString("command", it) }
+                event.command?.let { raw ->
+                    val safeCommand = if (event.name in AgentFileToolCatalog.names) {
+                        FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                            ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                    } else {
+                        raw
+                    }
+                    putString("command", safeCommand)
+                }
             }
 
             is AgentEvent.HostedToolStarted -> {

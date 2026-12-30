@@ -2,12 +2,6 @@ package io.github.mangi.eta.ui.components
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,9 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -169,15 +165,9 @@ private fun GeneratingPlaceholderCard(
             elapsedSeconds += 1
         }
     }
-    val transition = rememberInfiniteTransition(label = "gen_img_shimmer")
-    val pulse by transition.animateFloat(
-        initialValue = 0.36f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "gen_img_pulse",
+    // 窗口共享 30fps 步进时钟（上游 3a226897），相位只在绘制阶段读取。
+    val pulse = requireNotNull(
+        rememberDrawPhasePulse(active = true, minAlpha = 0.36f, maxAlpha = 0.85f, periodMs = 2_400),
     )
 
     val aspectRatio = remember(payload?.aspectRatio) { parsePlaceholderRatio(payload?.aspectRatio) }
@@ -214,15 +204,18 @@ private fun GeneratingPlaceholderCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.08f * pulse),
-                            accent.copy(alpha = 0.18f * pulse),
-                            accent.copy(alpha = 0.06f * pulse),
+                .drawBehind {
+                    val alpha = pulse.value
+                    drawRect(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.08f * alpha),
+                                accent.copy(alpha = 0.18f * alpha),
+                                accent.copy(alpha = 0.06f * alpha),
+                            ),
                         ),
-                    ),
-                ),
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -240,8 +233,10 @@ private fun GeneratingPlaceholderCard(
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = accent.copy(alpha = pulse),
-                        modifier = Modifier.size(22.dp),
+                        tint = accent,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer { alpha = pulse.value },
                     )
                 }
                 val requestedCount = payload?.requestedCount ?: 1
@@ -298,6 +293,8 @@ private fun GeneratedImagesGalleryCard(
     val haptic = LocalHapticFeedback.current
     val previewer = LocalChatImagePreviewer.current.takeUnless { assistantOverlay }
     val imageBounds = remember(messageId) { mutableStateMapOf<Int, Rect>() }
+    // 普通 HashMap 只在点击瞬间读取，缩略图解码完成回填不触发组合状态写入。
+    val imageBitmaps = remember(messageId) { HashMap<Int, ImageBitmap>() }
     val imagePaths = remember(payload.images) { payload.images.map { it.filePath } }
     var promptExpanded by rememberSaveable(messageId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -323,6 +320,7 @@ private fun GeneratedImagesGalleryCard(
             initialIndex = idx,
             groupKey = messageId,
             sourceBoundsProvider = { page -> imageBounds[page] },
+            placeholderBitmapProvider = { page -> imageBitmaps[page] },
             sourceCornerRadius = 16.dp,
             onEditImage = onEditImage?.let { editCb ->
                 { path -> editCb(toAttachableUri(path)) }
@@ -355,6 +353,7 @@ private fun GeneratedImagesGalleryCard(
                     .fillMaxWidth()
                     .aspectRatio(ratio),
                 onBoundsChanged = { rect -> imageBounds[0] = rect },
+                onBitmapChanged = { bitmap -> if (bitmap != null) imageBitmaps[0] = bitmap },
                 onClick = { openPreviewAt(0) },
             )
         } else {
@@ -379,6 +378,7 @@ private fun GeneratedImagesGalleryCard(
                                     .weight(1f)
                                     .aspectRatio(1f),
                                 onBoundsChanged = { rect -> imageBounds[globalIdx] = rect },
+                                onBitmapChanged = { bitmap -> if (bitmap != null) imageBitmaps[globalIdx] = bitmap },
                                 onClick = { openPreviewAt(globalIdx) },
                             )
                         }
@@ -544,9 +544,11 @@ private fun GeneratedImageTile(
     borderColor: Color,
     modifier: Modifier = Modifier,
     onBoundsChanged: (Rect) -> Unit,
+    onBitmapChanged: (ImageBitmap?) -> Unit = {},
     onClick: () -> Unit,
 ) {
     val bitmap = rememberChatImageBitmap(source = filePath, maxDimensionPx = 1600)
+    LaunchedEffect(bitmap) { onBitmapChanged(bitmap) }
     val fileMissing = remember(filePath, bitmap) { bitmap == null && !File(filePath.removePrefix("file://")).isFile }
     val cornerShape = RoundedCornerShape(16.dp)
 

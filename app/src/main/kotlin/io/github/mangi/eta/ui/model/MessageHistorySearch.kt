@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.model
 
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
+
 data class MessageSearchHit(
     val conversationId: String,
     val conversationTitle: String,
@@ -63,7 +65,11 @@ private fun AgentChatMessageUi.searchableText(): String? = when (this) {
     is ToolActivityMessageUi -> listOfNotNull(
         toolName,
         argumentsSummary,
-        command,
+        // 文件活动载荷是内部 JSON，搜索文本用可读路径与内容代替。
+        FileActivityPayload.decode(command)?.let { payload ->
+            listOf(payload.path, payload.query, payload.plainCopyText())
+                .filter { it.isNotBlank() }.joinToString(" ")
+        } ?: command,
         resultSummary,
     ).joinToString(" ")
     else -> null

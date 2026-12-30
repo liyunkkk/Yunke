@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -72,6 +73,7 @@ internal fun ImageGenGalleryScreen(
     var confirmClearAll by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<GeneratedImageRecord?>(null) }
     val itemBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val itemBitmaps = remember { HashMap<Int, ImageBitmap>() }
 
     fun reload() {
         scope.launch {
@@ -92,6 +94,7 @@ internal fun ImageGenGalleryScreen(
             initialIndex = idx,
             groupKey = "image_gen_gallery",
             sourceBoundsProvider = { page -> itemBounds[page] },
+            placeholderBitmapProvider = { page -> itemBitmaps[page] },
             sourceCornerRadius = 14.dp,
         )
     }
@@ -192,6 +195,7 @@ internal fun ImageGenGalleryScreen(
                             index = globalIdx,
                             modifier = Modifier.weight(1f),
                             onBoundsChanged = { itemBounds[globalIdx] = it },
+                            onBitmapChanged = { bitmap -> if (bitmap != null) itemBitmaps[globalIdx] = bitmap },
                             onClick = { openAt(globalIdx) },
                             onDelete = { pendingDelete = item },
                         )
@@ -209,11 +213,13 @@ private fun GalleryImageTile(
     index: Int,
     modifier: Modifier = Modifier,
     onBoundsChanged: (Rect) -> Unit,
+    onBitmapChanged: (ImageBitmap?) -> Unit = {},
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val previewer = LocalChatImagePreviewer.current
     val bitmap = rememberChatImageBitmap(record.filePath, maxDimensionPx = 560)
+    LaunchedEffect(bitmap) { onBitmapChanged(bitmap) }
     val dateLabel = remember(record.createdAt) {
         SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))
     }

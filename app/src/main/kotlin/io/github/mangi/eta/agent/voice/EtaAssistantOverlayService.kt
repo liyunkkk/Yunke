@@ -1420,6 +1420,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             }
 
             is AgentEvent.AssistantReceived -> {
+                messages = runMessageProjector.markModelRetryRecovered(runId, messages)
                 if (event.reasoningContent.isNotBlank()) {
                     messages = runMessageProjector.ensureCompletedThinking(
                         runId = runId,
@@ -1433,7 +1434,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             is AgentEvent.RunFinished -> {
                 messages = runMessageProjector.finalizeText(
                     runId,
-                    runMessageProjector.finalizeThinking(runId, messages),
+                    runMessageProjector.finalizeThinking(
+                        runId,
+                        runMessageProjector.markModelRetryRecovered(runId, messages),
+                    ),
                 )
             }
 
@@ -1442,9 +1446,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 status = EtaVoiceStatus.Reasoning
             }
             is AgentEvent.ProviderRequestStarted -> status = EtaVoiceStatus.Reasoning
+            is AgentEvent.ProviderResponseStarted ->
+                messages = runMessageProjector.markModelRetryRecovered(runId, messages)
             is AgentEvent.ChildContextUpdated,
             is AgentEvent.RunStarted,
-            is AgentEvent.ProviderResponseStarted,
             is AgentEvent.ToolImagesAttached,
             is AgentEvent.RoundStarted,
             is AgentEvent.AutoCompactWaiting,
@@ -1532,6 +1537,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     detail = result.error.takeIf { notice == SystemNoticeCode.RuntimeFailed },
                 )
             }
+        }
+        if (result.ok) {
+            messages = runMessageProjector.markModelRetryRecovered(runId, messages)
         }
         messages = runMessageProjector.finalizeRun(runId, messages)
         runMessageProjector.clearRun(runId)

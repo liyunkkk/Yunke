@@ -422,8 +422,10 @@ internal fun AgentChatBody(
             }
         }
     }
+    val compactionHistoryIndex = remember(history) { extractCompactionHistoryIndex(history) }
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalAgentContextTelemetry provides AgentContextTelemetry(childContexts, modelPickerState.selectedModel?.displayName.orEmpty(), compactingModelName, selectedContextTaskId, onContextTaskSelected)
+        LocalAgentContextTelemetry provides AgentContextTelemetry(childContexts, modelPickerState.selectedModel?.displayName.orEmpty(), compactingModelName, selectedContextTaskId, onContextTaskSelected),
+        LocalCompactionHistorySummaries provides compactionHistoryIndex,
     ) {
         ChatImagePreviewHost(gallery = previewGallery) {
             AgentChatScaffold(
@@ -1779,6 +1781,7 @@ internal fun AgentConversationMessages(
                         is AgentTimelineRow.WorkStep -> when (row.message) {
                             is ToolActivityMessageUi -> "work-tool"
                             is ThinkingMessageUi -> "work-thinking"
+                            is SystemNoticeMessageUi -> "work-retry"
                             else -> "work-summary"
                         }
                     }
@@ -1799,6 +1802,7 @@ internal fun AgentConversationMessages(
                         is AgentTimelineRow.WorkStep -> when (entry.message) {
                             is ToolActivityMessageUi -> "work-tool"
                             is ThinkingMessageUi -> "work-thinking"
+                            is SystemNoticeMessageUi -> "work-retry"
                             else -> "work-summary"
                         }
                     },

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.app
 
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
@@ -111,7 +112,10 @@ internal object ConversationMarkdownExporter {
 
         is ToolActivityMessageUi -> buildList {
             add(labels.toolLineFormat.format(toolName, labels.toolStatus(status)))
-            command?.takeIf { it.isNotBlank() }?.let(::add)
+            command?.takeIf { it.isNotBlank() }?.let { raw ->
+                val formatted = FileActivityPayload.decode(raw)?.toMarkdownBlock() ?: raw
+                if (formatted.isNotBlank()) add(formatted)
+            }
             argumentsSummary.takeIf { it.isNotBlank() }
                 ?.let { add(labels.argumentsFormat.format(it)) }
             resultSummary?.takeIf { it.isNotBlank() }
@@ -121,10 +125,17 @@ internal object ConversationMarkdownExporter {
         is ToolSummaryMessageUi -> listOf(labels.toolsLineFormat.format(tools.joinToString(", ")))
             .toBlockquote()
 
-        is SystemNoticeMessageUi -> buildList {
-            add(labels.notice(code))
-            detail?.takeIf { it.isNotBlank() }?.let(::add)
-        }.toBlockquote()
+        // 已恢复的重试只是过程噪音，导出时省略；未恢复的仍保留说明。
+        is SystemNoticeMessageUi -> if (
+            code == SystemNoticeCode.ModelRetry && retryInfo?.recovered == true
+        ) {
+            null
+        } else {
+            buildList {
+                add(labels.notice(code))
+                detail?.takeIf { it.isNotBlank() }?.let(::add)
+            }.toBlockquote()
+        }
 
         else -> null
     }

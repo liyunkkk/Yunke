@@ -4,6 +4,7 @@ import io.github.mangi.eta.agent.deliverable.PresentFilesActivityPayload
 import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import java.net.URI
 import java.util.Locale
 import org.json.JSONObject
@@ -89,6 +90,9 @@ internal class AgentTraceFormatter(
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name == PresentFilesToolCatalog.TOOL_NAME) {
             PresentFilesActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name in AgentFileToolCatalog.names) {
+            FileActivityPayload.initialFromArguments(toolCall.name, toolCall.argumentsJson)
+                ?.encodeForWire()
         } else if (toolCall.name == "terminal" || toolCall.name == "run_command") {
             runCatching {
                 JSONObject(toolCall.argumentsJson)

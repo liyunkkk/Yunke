@@ -53,6 +53,16 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(): List<AgentTimelineEnt
             flushDeliveries()
             terminal = null
         }
+        // 纯重试记录没有相邻的思考/工具步骤时直接独立渲染，
+        // 避免出现空壳「已完成分析」工作过程标题。
+        if (workMessages.all {
+                it is SystemNoticeMessageUi && it.code == SystemNoticeCode.ModelRetry
+            }
+        ) {
+            workMessages.forEach { add(AgentTimelineEntry.Message(it)) }
+            workMessages.clear()
+            return
+        }
         add(
             AgentTimelineEntry.WorkProcess(
                 key = "work-${workMessages.first().id}",
@@ -66,10 +76,8 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(): List<AgentTimelineEnt
         if (message is UserMessageUi && message.isResumeAfterCompress()) {
             return@forEach
         }
-        // Keep retry records for continuation logic, but never render a retry bubble.
-        if (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry) {
-            return@forEach
-        }
+        // 模型重试归入工作过程时间线原地收敛为单行节点，不再腰斩思考与工具链，
+        // 也不再渲染为正文气泡（见 ModelRetryRow）。
         if (message.isWorkProcessMessage()) {
             workMessages += message
             if (workMessages.size >= WORK_PROCESS_UI_BATCH_LIMIT) flushWorkProcess()
@@ -118,4 +126,5 @@ private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
         this is ToolSummaryMessageUi ||
         (this is ToolActivityMessageUi &&
             toolName != ImageGenToolCatalog.TOOL_NAME &&
-            toolName != PresentFilesToolCatalog.TOOL_NAME)
+            toolName != PresentFilesToolCatalog.TOOL_NAME) ||
+        (this is SystemNoticeMessageUi && code == SystemNoticeCode.ModelRetry)

@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferencePolicy
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
+import io.github.mangi.eta.agent.terminal.FileActivityPayload
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -424,6 +425,8 @@ private fun buildToolStepSummary(message: ToolActivityMessageUi): String {
         val prompt = payload?.prompt?.takeIf { it.isNotBlank() }
         if (prompt != null) return prompt.collapseWorkbenchWhitespace(56)
     }
+    FileActivityPayload.decode(message.command)?.oneLineSummary()
+        ?.takeIf { it.isNotBlank() }?.let { return it.collapseWorkbenchWhitespace(56) }
     val rawCommand = message.command?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("{") }
     if (rawCommand != null) return rawCommand.collapseWorkbenchWhitespace(56)
     return message.argumentsSummary.ifBlank { message.toolName }.collapseWorkbenchWhitespace(56)
@@ -434,7 +437,10 @@ private fun buildToolStepDetail(message: ToolActivityMessageUi): String? {
         return message.resultSummary?.trim()?.takeIf { it.isNotEmpty() }
     }
     val parts = buildList {
-        message.command?.trim()?.takeIf { it.isNotEmpty() }?.let { add("命令：$it") }
+        message.command?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            val readable = FileActivityPayload.decode(raw)?.toMarkdownBlock() ?: raw
+            add("命令：$readable")
+        }
         message.resultSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { add("结果：$it") }
     }
     return parts.joinToString("\n").takeIf { it.isNotBlank() }

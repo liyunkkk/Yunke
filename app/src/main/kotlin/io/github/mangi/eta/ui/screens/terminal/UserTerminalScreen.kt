@@ -41,7 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -71,22 +74,27 @@ import io.github.mangi.eta.agent.terminal.isLinux
 import io.github.mangi.eta.ui.app.TerminalBlockUi
 import io.github.mangi.eta.ui.app.UserTerminalStore
 import io.github.mangi.eta.ui.app.UserTerminalUiState
+import io.github.mangi.eta.ui.components.EtaTopLayer
 import io.github.mangi.eta.ui.components.ansiPlainText
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import io.github.mangi.eta.ui.components.ansiToAnnotatedString
-import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import io.github.mangi.eta.ui.components.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import io.github.mangi.eta.ui.components.TextButton
 import io.github.mangi.eta.ui.components.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowListPopup
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 
 /**
  * 用户手动终端：块式输出（命令、输出、退出码），给人用；与 AI 工具调用的任务模型分开。
@@ -285,6 +293,8 @@ private fun CommandBlock(
     onReinput: (String) -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var rowBounds by remember { mutableStateOf(Rect.Zero) }
+    val menuAnchor = rememberGlassPopupAnchor()
     val clipboard = LocalClipboardManager.current
     val view = LocalView.current
     val exitCode = block.exitCode
@@ -294,6 +304,8 @@ private fun CommandBlock(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
+                .glassPopupAnchorRow(menuAnchor)
+                .onGloballyPositioned { rowBounds = it.boundsInWindow() }
                 .combinedClickable(
                     onClick = {},
                     onLongClick = {
@@ -361,6 +373,8 @@ private fun CommandBlock(
         }
         BlockMenu(
             show = showMenu,
+            anchorBounds = rowBounds,
+            anchor = menuAnchor,
             block = block,
             clipboard = clipboard,
             onDismiss = { showMenu = false },
@@ -390,6 +404,8 @@ private fun blockHeader(block: TerminalBlockUi): AnnotatedString {
 @Composable
 private fun BlockMenu(
     show: Boolean,
+    anchorBounds: Rect,
+    anchor: GlassPopupAnchor,
     block: TerminalBlockUi,
     clipboard: ClipboardManager,
     onDismiss: () -> Unit,
@@ -425,41 +441,47 @@ private fun BlockMenu(
         )
         return
     }
-    WindowListPopup(
-        show = show,
-        alignment = PopupPositionProvider.Align.Start,
-        onDismissRequest = onDismiss,
-    ) {
-        ListPopupColumn {
-            DropdownImpl(
+    // 非 COUI 用原生 GlassDropdownPopup：进退场动画与预测性返回完整，
+    // 避免旧列表弹层退场仅淡出后突然消失（移植上游 cab5461c）。
+    val overlayBackdrop = currentGlassOverlayBackdrop()
+    EtaTopLayer {
+        GlassDropdownPopup(
+            show = show,
+            onDismissRequest = onDismiss,
+            anchorBounds = anchorBounds,
+            backdrop = overlayBackdrop,
+            anchor = anchor,
+            sizing = GlassPopupSizing(),
+            visuals = GlassPopupDefaults.visuals(),
+        ) {
+            GlassPopupItem(
                 text = stringResource(R.string.terminal_copy_command),
-                optionSize = 3,
-                isSelected = false,
-                index = 0,
-                onSelectedIndexChange = {
+                summary = null,
+                enabled = true,
+                selected = false,
+                onClick = {
                     TouchHaptics.click(view)
                     onDismiss()
                     clipboard.setText(AnnotatedString(block.command))
                 },
             )
-            DropdownImpl(
+            GlassPopupItem(
                 text = stringResource(R.string.terminal_copy_output),
-                optionSize = 3,
-                isSelected = false,
-                index = 1,
+                summary = null,
                 enabled = block.output.isNotEmpty(),
-                onSelectedIndexChange = {
+                selected = false,
+                onClick = {
                     TouchHaptics.click(view)
                     onDismiss()
                     clipboard.setText(AnnotatedString(ansiPlainText(block.output)))
                 },
             )
-            DropdownImpl(
+            GlassPopupItem(
                 text = stringResource(R.string.terminal_reinput),
-                optionSize = 3,
-                isSelected = false,
-                index = 2,
-                onSelectedIndexChange = {
+                summary = null,
+                enabled = true,
+                selected = false,
+                onClick = {
                     TouchHaptics.click(view)
                     onDismiss()
                     onReinput(block.command)

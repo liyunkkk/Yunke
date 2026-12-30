@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.agent.model.AgentModelClient
 import io.github.mangi.eta.core.AgentLogger
 
 import java.io.File
@@ -787,65 +788,81 @@ internal class RootShellTerminalController(
     }
 
     /** Structured file operations reuse Yunke's selected runtime and process supervisor. */
-    fun executeFileTool(name: String, args: JSONObject): String = fileToolOperation(name) {
-        val environment = normalizeEnvironment(args.optString("environment", "android"))
-        // Pin settings for this operation; each stat/read/write must stay in one namespace.
-        val rootfs = if (environment.isLinux) rootfsPathFor(environment) else null
-        val identity = normalizeIdentity(args.optString("identity").ifBlank {
-            if (environment.isLinux) TerminalRuntime.defaultIdentity(environment, rootfs) else defaultIdentity(environment)
-        })
-        val preflight = environmentPreflight(identity, environment, rootfs)
-        if (preflight != null) return@fileToolOperation JSONObject(preflight).put("tool", name)
-        val sharedMounts = sharedMountsFor(environment)
-        val cwd = normalizeCwd(args.optString("cwd").takeIf { it.isNotBlank() }, environment, identity)
-        val active = {
-            if (processSupervisor.isClosing || Thread.currentThread().isInterrupted) {
-                throw FileToolException("CANCELLED", "文件操作已取消")
+    fun executeFileTool(name: String, args: JSONObject): String =
+        executeFileToolResult(name, args).content
+
+    /**
+     * 与 [executeFileTool] 相同执行路径，额外把结构化文件活动载荷放进
+     * [AgentModelClient.ToolResult.command] 供时间线卡片渲染，不进入模型上下文。
+     */
+    fun executeFileToolResult(name: String, args: JSONObject): AgentModelClient.ToolResult {
+        var activityPayload: FileActivityPayload? = null
+        val content = fileToolOperation(name) {
+            val environment = normalizeEnvironment(args.optString("environment", "android"))
+            // Pin settings for this operation; each stat/read/write must stay in one namespace.
+            val rootfs = if (environment.isLinux) rootfsPathFor(environment) else null
+            val identity = normalizeIdentity(args.optString("identity").ifBlank {
+                if (environment.isLinux) TerminalRuntime.defaultIdentity(environment, rootfs) else defaultIdentity(environment)
+            })
+            val preflight = environmentPreflight(identity, environment, rootfs)
+            if (preflight != null) return@fileToolOperation JSONObject(preflight).put("tool", name)
+            val sharedMounts = sharedMountsFor(environment)
+            val cwd = normalizeCwd(args.optString("cwd").takeIf { it.isNotBlank() }, environment, identity)
+            val active = {
+                if (processSupervisor.isClosing || Thread.currentThread().isInterrupted) {
+                    throw FileToolException("CANCELLED", "文件操作已取消")
+                }
+                if (identity == "root" && !rootAvailable()) {
+                    throw FileToolException("ROOT_REQUIRED", "Root 授权不可用")
+                }
             }
-            if (identity == "root" && !rootAvailable()) {
-                throw FileToolException("ROOT_REQUIRED", "Root 授权不可用")
-            }
-        }
-        active()
-        val backend = if (environment == TerminalEnvironment.ANDROID && identity == "user") {
-            LocalFileToolBackend(
-                File(cwd), File(USER_STORAGE),
-                isCancelled = { processSupervisor.isClosing },
-                validatePath = { path ->
-                    try {
-                        UserFileAccess.resolve(path)
-                    } catch (_: IllegalArgumentException) {
-                        throw FileToolException("INVALID_PATH", "路径不在普通终端可访问范围内")
-                    }
-                },
-            )
-        } else {
-            ShellFileToolBackend(
-                environment = if (environment.isLinux) "linux" else "android",
-                identity = identity,
-                cwd = cwd,
-                home = if (environment.isLinux) "/root" else USER_STORAGE,
-                ensureActive = active,
-            ) { command, stdin, maxOutputBytes ->
-                runOneShotShell(
-                    processSupervisor = processSupervisor,
-                    identity = identity,
-                    command = command,
-                    timeoutSeconds = 20,
-                    stdin = stdin,
-                    environment = environment,
-                    linuxRootfsPath = rootfs,
-                    linuxSharedMounts = sharedMounts,
-                    maxOutputBytes = maxOutputBytes,
+            active()
+            val backend = if (environment == TerminalEnvironment.ANDROID && identity == "user") {
+                LocalFileToolBackend(
+                    File(cwd), File(USER_STORAGE),
+                    isCancelled = { processSupervisor.isClosing },
+                    validatePath = { path ->
+                        try {
+                            UserFileAccess.resolve(path)
+                        } catch (_: IllegalArgumentException) {
+                            throw FileToolException("INVALID_PATH", "路径不在普通终端可访问范围内")
+                        }
+                    },
                 )
+            } else {
+                ShellFileToolBackend(
+                    environment = if (environment.isLinux) "linux" else "android",
+                    identity = identity,
+                    cwd = cwd,
+                    home = if (environment.isLinux) "/root" else USER_STORAGE,
+                    ensureActive = active,
+                ) { command, stdin, maxOutputBytes ->
+                    runOneShotShell(
+                        processSupervisor = processSupervisor,
+                        identity = identity,
+                        command = command,
+                        timeoutSeconds = 20,
+                        stdin = stdin,
+                        environment = environment,
+                        linuxRootfsPath = rootfs,
+                        linuxSharedMounts = sharedMounts,
+                        maxOutputBytes = maxOutputBytes,
+                    )
+                }
             }
+            // Preserve the old imported/guest-path mapping only for legacy read/list calls.
+            val effectiveArgs = JSONObject(args.toString())
+            if (!args.has("environment") && name in setOf("read_file", "list_directory") && args.has("path")) {
+                effectiveArgs.put("path", resolveReadPath(args.getString("path")))
+            }
+            val detailed = FileToolDispatcher.executeDetailed(backend, name, effectiveArgs)
+            activityPayload = detailed.activityPayload
+            JSONObject(detailed.content)
         }
-        // Preserve the old imported/guest-path mapping only for legacy read/list calls.
-        val effectiveArgs = JSONObject(args.toString())
-        if (!args.has("environment") && name in setOf("read_file", "list_directory") && args.has("path")) {
-            effectiveArgs.put("path", resolveReadPath(args.getString("path")))
-        }
-        JSONObject(FileToolDispatcher.execute(backend, name, effectiveArgs))
+        return AgentModelClient.ToolResult(
+            content = content,
+            command = activityPayload?.encodeForWire(),
+        )
     }
 
     fun readFile(path: String, offsetBytes: Int, maxBytes: Int): String = executeFileTool(

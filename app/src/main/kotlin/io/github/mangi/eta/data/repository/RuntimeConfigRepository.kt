@@ -19,6 +19,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.withApiKey
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.runtimeProviderType
 import io.github.mangi.eta.data.model.selectedOrFirstModel
 import io.github.mangi.eta.data.provider.BuiltinProviders
@@ -35,6 +36,15 @@ internal object RuntimeConfigRepository {
     }
 
     fun selectedProviderIdFlow() = SettingsDataStore.selectedProviderIdFlow()
+
+    fun startupConversationModeFlow() = SettingsDataStore.startupConversationModeFlow()
+
+    suspend fun startupConversationMode(): StartupConversationMode =
+        SettingsDataStore.settings().startupConversationMode
+
+    suspend fun setStartupConversationMode(mode: StartupConversationMode) {
+        SettingsDataStore.setStartupConversationMode(mode)
+    }
 
     fun selectedModelIdFlow() = SettingsDataStore.selectedModelIdFlow()
     fun selectedTranslationProviderIdFlow() = SettingsDataStore.selectedTranslationProviderIdFlow()

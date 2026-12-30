@@ -9,7 +9,8 @@ SRC = ROOT / "app/src/main/kotlin/io/github/mangi/eta"
 class ConversationMemoryContractTest(unittest.TestCase):
     def test_app_loads_selected_content_only(self):
         text = (SRC / "ui/app/AgentAppState.kt").read_text()
-        self.assertGreaterEqual(text.count("AgentConversationStore.load(appContext, selectedOnly = true)"), 2)
+        self.assertGreaterEqual(text.count("selectedOnly = true"), 2)
+        self.assertIn("initialSelection = initialSelection", text)
         self.assertNotIn("private val initialConversations", text)
 
     def test_placeholder_is_an_explicit_state_not_empty_messages(self):
@@ -64,7 +65,8 @@ class ConversationMemoryContractTest(unittest.TestCase):
     def test_view_model_borrows_process_host_but_not_service_leases(self):
         vm = (SRC / "ui/app/AgentAppViewModel.kt").read_text()
         host = (SRC / "ui/app/AgentSessionHost.kt").read_text()
-        self.assertIn("AgentSessionHost.get(application).state", vm)
+        self.assertIn("AgentSessionHost.get(", vm)
+        self.assertIn("resolveStartupConversationSelection(", vm)
         self.assertIn("application.applicationContext", host)
         self.assertIn("SupervisorJob()", host)
         runtime = (SRC / "agent/runtime/AgentRuntimeService.kt").read_text()

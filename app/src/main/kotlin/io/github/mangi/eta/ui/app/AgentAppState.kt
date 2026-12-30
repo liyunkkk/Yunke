@@ -196,6 +196,8 @@ internal class AgentAppState(
     context: Context,
     private val scope: CoroutineScope,
     skillZipImportGateway: SkillZipImportGateway? = null,
+    initialSelection: AgentConversationStore.InitialSelection =
+        AgentConversationStore.InitialSelection.Persisted,
 ) {
     private val appContext = context.applicationContext
     private val conversationDrafts = ConversationDrafts(ConversationDrafts.preferences(appContext), scope)
@@ -364,7 +366,11 @@ internal class AgentAppState(
     init {
         // A constructor-local snapshot must not pin the original transcript after
         // compression, deletion or backup reload replaces the live conversation map.
-        val initialConversations = AgentConversationStore.load(appContext, selectedOnly = true)
+        val initialConversations = AgentConversationStore.load(
+            appContext,
+            selectedOnly = true,
+            initialSelection = initialSelection,
+        )
         selectedConversationId = initialConversations.selectedConversationId
         conversationsById = initialConversations.conversationsById.mapValues { (_, state) -> orderedTerminalState(state) }
         conversationTitles = initialConversations.titles
@@ -5796,13 +5802,16 @@ internal class AgentAppState(
             }
 
             is AgentEvent.AssistantReceived -> {
-                if (event.reasoningContent.isNotBlank()) {
-                    updateRunTrace(runId) { messages ->
+                updateRunTrace(runId) { messages ->
+                    val recovered = runMessageProjector.markModelRetryRecovered(runId, messages)
+                    if (event.reasoningContent.isBlank()) {
+                        recovered
+                    } else {
                         runMessageProjector.ensureCompletedThinking(
                             runId = runId,
                             round = event.round,
                             content = event.reasoningContent,
-                            messages = messages,
+                            messages = recovered,
                         )
                     }
                 }
@@ -5811,7 +5820,8 @@ internal class AgentAppState(
             is AgentEvent.RunFinished -> {
                 event.generatedAtMillis?.takeIf { it > 0 }?.let { runGeneratedAtMillis[runId] = it }
                 updateRunTrace(runId) { messages ->
-                    val finalizedThinking = runMessageProjector.finalizeThinking(runId, messages)
+                    val recovered = runMessageProjector.markModelRetryRecovered(runId, messages)
+                    val finalizedThinking = runMessageProjector.finalizeThinking(runId, recovered)
                     val finalized = runMessageProjector.finalizeText(runId, finalizedThinking)
                     stampCompletedReply(finalized, runId, event.generatedAtMillis)
                 }
@@ -5857,7 +5867,11 @@ internal class AgentAppState(
                             .associate { it.id to it.content })
                 }
             }
-            is AgentEvent.ProviderResponseStarted,
+            is AgentEvent.ProviderResponseStarted -> {
+                updateRunTrace(runId) { messages ->
+                    runMessageProjector.markModelRetryRecovered(runId, messages)
+                }
+            }
             is AgentEvent.ToolImagesAttached,
             -> Unit
         }
@@ -6064,7 +6078,14 @@ internal class AgentAppState(
         runJobs.remove(runId)
         directMediaRuns.cancel(runId)
         imageGenerationRunIds.remove(runId)
-        updateRunTrace(runId) { messages -> runMessageProjector.finalizeRun(runId, messages) }
+        updateRunTrace(runId) { messages ->
+            val settled = if (result.ok && stoppedDuringRetry == null) {
+                runMessageProjector.markModelRetryRecovered(runId, messages)
+            } else {
+                messages
+            }
+            runMessageProjector.finalizeRun(runId, settled)
+        }
         applyConversationHistoryResult(runId, result.transcript)
         when {
             stoppedDuringRetry != null -> replaceLatestAssistantWithNotice(

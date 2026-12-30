@@ -54,7 +54,7 @@ class AgentTimelineProjectionTest {
         ).toTimelineEntries()
 
         // The initial anchor follows rendered timeline rows, not raw messages:
-        // retry and resume records do not create LazyColumn items.
+        // the retry folds into the work group and the resume record stays hidden.
         assertEquals(2, entries.size)
         assertEquals(2, initialTimelineItemIndex(entries, false, false, false))
         assertEquals(3, initialTimelineItemIndex(entries, true, false, false))
@@ -138,7 +138,7 @@ class AgentTimelineProjectionTest {
     }
 
     @Test
-    fun modelRetryStaysInHistoryButNotInTheChatTimeline() {
+    fun modelRetryStaysInsideWorkProcessTimeline() {
         val retry = SystemNoticeMessageUi("retry", SystemNoticeCode.ModelRetry, "retry detail")
         val stopped = SystemNoticeMessageUi("stopped", SystemNoticeCode.Stopped)
         val messages = listOf(
@@ -151,14 +151,18 @@ class AgentTimelineProjectionTest {
 
         val entries = messages.toTimelineEntries()
         assertEquals(listOf("user-run", "work-step-0", "stopped"), entries.map { it.key })
-        assertEquals(listOf(workMessage(0), workMessage(1)),
+        assertEquals(listOf(workMessage(0), retry, workMessage(1)),
             (entries[1] as AgentTimelineEntry.WorkProcess).messages)
-        assertEquals(messages.filterNot { it == retry }, entries.flattenMessages())
+        assertEquals(messages, entries.flattenMessages())
         assertEquals(listOf(messages[0], workMessage(0), retry, workMessage(1), stopped), messages)
         assertTrue(messages.stoppedDuringModelRetry())
         assertTrue(canContinuePausedGeneration(messages))
         assertTrue(canContinueDisconnectedRun(messages))
-        assertTrue(listOf(retry).toTimelineEntries().isEmpty())
+        // 纯重试没有相邻步骤时独立成行，不套空壳工作过程标题。
+        assertEquals(
+            listOf(AgentTimelineEntry.Message(retry)),
+            listOf(retry).toTimelineEntries(),
+        )
     }
 
     @Test
@@ -175,11 +179,16 @@ class AgentTimelineProjectionTest {
 
         val entries = input.toTimelineEntries()
         val groups = entries.filterIsInstance<AgentTimelineEntry.WorkProcess>()
-        assertEquals(listOf(32, 32, 1), groups.map { it.messages.size })
-        assertEquals(listOf(user.id, "work-${work[0].id}", "work-${work[32].id}",
-            "work-${work[64].id}", notice.id), entries.map { it.key })
-        assertEquals(listOf(user) + work + notice, entries.flattenMessages())
-        assertEquals((listOf(user) + work + notice).toTimelineEntries(), entries)
+        // 重试是工作过程的一步：65 条思考 + 1 条重试按 32 上限分组。
+        assertEquals(listOf(32, 32, 2), groups.map { it.messages.size })
+        assertEquals(listOf(user.id, "work-${work[0].id}", "work-${work[31].id}",
+            "work-${work[63].id}", notice.id), entries.map { it.key })
+        assertEquals(listOf(user) + work.take(31) + retry + work.drop(31) + notice,
+            entries.flattenMessages())
+        assertEquals(
+            (listOf(user) + work.take(31) + retry + work.drop(31) + notice).toTimelineEntries(),
+            entries,
+        )
         work.zip(groups.flatMap { it.messages }).forEach { (original, projected) ->
             assertSame(original, projected)
         }
@@ -187,16 +196,16 @@ class AgentTimelineProjectionTest {
     }
 
     @Test
-    fun hidingRetryPreservesOtherNoticesAndBoundedWorkGroups() {
+    fun retryInWorkPreservesOtherNoticesAndBoundedWorkGroups() {
         val notices = SystemNoticeCode.entries.filterNot { it == SystemNoticeCode.ModelRetry }
             .map { SystemNoticeMessageUi("notice-${it.wireValue}", it, "detail") }
         val work = List(65, ::workMessage)
         val retry = SystemNoticeMessageUi("retry", SystemNoticeCode.ModelRetry)
         val messages = work.take(31) + retry + work.drop(31) + notices
         val entries = messages.toTimelineEntries()
-        assertEquals(listOf(32, 32, 1),
+        assertEquals(listOf(32, 32, 2),
             entries.filterIsInstance<AgentTimelineEntry.WorkProcess>().map { it.messages.size })
-        assertEquals(work + notices, entries.flattenMessages())
+        assertEquals(messages, entries.flattenMessages())
         assertEquals(entries.size, entries.map { it.key }.toSet().size)
         val rows = entries.toLazyTimelineRows(emptyMap(), isStreaming = false)
         assertFalse(rows.any { it is AgentTimelineRow.Message && it.message == retry })
