@@ -189,9 +189,11 @@ class AgentTimelineProjectionTest {
             (listOf(user) + work.take(31) + retry + work.drop(31) + notice).toTimelineEntries(),
             entries,
         )
-        work.zip(groups.flatMap { it.messages }).forEach { (original, projected) ->
-            assertSame(original, projected)
-        }
+        // The retry step sits inside the groups; compare thinking identity only.
+        work.zip(groups.flatMap { it.messages }.filterIsInstance<ThinkingMessageUi>())
+            .forEach { (original, projected) ->
+                assertSame(original, projected)
+            }
         assertSame(notice, input[1])
     }
 

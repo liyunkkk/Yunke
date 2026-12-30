@@ -1,6 +1,10 @@
 package io.github.mangi.eta.ui.model
 
-/** Frozen f282d1f6 implementation: test oracle only, never used by production. */
+/**
+ * Frozen f282d1f6 implementation: test oracle only, never used by production.
+ * One intentional deviation from f282d1f6: ModelRetry counts as run body
+ * (2026-12-30, retry single-line timeline), matching production semantics.
+ */
 internal object LegacyTerminalMessageOrderReference {
     fun normalize(runId: String, messages: List<AgentChatMessageUi>): List<AgentChatMessageUi> =
         normalize(runId, messages, messages.knownTerminalRunIds())
@@ -73,11 +77,12 @@ internal object LegacyTerminalMessageOrderReference {
     }
 
     private fun SystemNoticeCode.isTerminal(): Boolean = this != SystemNoticeCode.ModelRetry
-    private fun AgentChatMessageUi.isRunBody(): Boolean = this is AgentMessageUi || this is ThinkingMessageUi || this is ToolActivityMessageUi
+    private fun AgentChatMessageUi.isRunBody(): Boolean = this is AgentMessageUi || this is ThinkingMessageUi || this is ToolActivityMessageUi ||
+        (this is SystemNoticeMessageUi && code == SystemNoticeCode.ModelRetry)
     private fun AgentChatMessageUi.ownerAmong(owners: Set<String>): String? = when (this) {
         is AgentMessageUi -> id.assistantOwnerAmong(owners)
         is SystemNoticeMessageUi -> when {
-            !code.isTerminal() -> null
+            !code.isTerminal() -> id.assistantOwnerAmong(owners)
             id.startsWith("interrupted-") -> id.removePrefix("interrupted-").takeIf { it in owners }
             id.startsWith("virtual-completed-") -> id.removePrefix("virtual-completed-").takeIf { it in owners }
             else -> id.assistantOwnerAmong(owners)

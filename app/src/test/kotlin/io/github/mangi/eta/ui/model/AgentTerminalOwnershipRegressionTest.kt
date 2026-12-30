@@ -32,9 +32,12 @@ class AgentTerminalOwnershipRegressionTest {
         val updated = original.copy(content = "complete", isStreaming = false)
         val updatedNotice = SystemNoticeMessageUi("interrupted-build", SystemNoticeCode.Interrupted, "latest detail")
         val input = listOf(user, original, firstNotice, retry, otherUser, otherNotice, updated, updatedNotice)
+        // The retry is a work step of the run: it is kept, ordered with the
+        // run body before the terminal notice, not swallowed by it.
         val expected = listOf(
-            user, updated, firstNotice.copy(code = SystemNoticeCode.Interrupted, detail = "latest detail"),
-            retry, otherUser, otherNotice,
+            user, updated, retry,
+            firstNotice.copy(code = SystemNoticeCode.Interrupted, detail = "latest detail"),
+            otherUser, otherNotice,
         )
 
         assertEquals(expected, normalizeTerminalRunMessages("build", input))
