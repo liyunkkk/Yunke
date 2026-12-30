@@ -36,13 +36,18 @@ internal sealed interface AgentTimelineRow {
     }
 }
 
+// Deliveries are a postlude, not work; they must not stop live work from expanding.
+private fun List<AgentTimelineEntry>.findTrailingWorkKey(): String? =
+    (lastOrNull { (it as? AgentTimelineEntry.Message)?.message?.isPresentedFileActivity() != true }
+        as? AgentTimelineEntry.WorkProcess)?.key
+
 internal fun List<AgentTimelineEntry>.toLazyTimelineRows(
     expandedOverrides: Map<String, Boolean>,
     isStreaming: Boolean,
     retainedSteps: Map<String, Set<String>> = emptyMap(),
     foldedWorkKeys: Set<String> = emptySet(),
 ): List<AgentTimelineRow> = buildList {
-    val trailingWorkKey = (this@toLazyTimelineRows.lastOrNull() as? AgentTimelineEntry.WorkProcess)?.key
+    val trailingWorkKey = this@toLazyTimelineRows.findTrailingWorkKey()
     this@toLazyTimelineRows.forEach { entry ->
         when (entry) {
             is AgentTimelineEntry.Message -> add(AgentTimelineRow.Message(entry.message))
@@ -132,9 +137,7 @@ private fun MutableList<AgentTimelineRow>.addWorkGroupRows(
 internal fun List<AgentTimelineEntry>.streamingWorkDefault(
     expandedOverrides: Map<String, Boolean>,
     isStreaming: Boolean,
-): Boolean = isStreaming && (lastOrNull() as? AgentTimelineEntry.WorkProcess)?.let {
-    it.key !in expandedOverrides
-} == true
+): Boolean = isStreaming && findTrailingWorkKey()?.let { it !in expandedOverrides } == true
 
 /**
  * Keep the exact row policy and work groups from the full projection. Assistant
@@ -267,7 +270,7 @@ internal class AgentTimelineRowsCache(
         val start = starts[changed]
         if (start < 0 || old.key != current.key || old.messages.size != current.messages.size) return null
         for (i in old.messages.indices) if (old.messages[i].id != current.messages[i].id) return null
-        val trailingWorkKey = (entries.lastOrNull() as? AgentTimelineEntry.WorkProcess)?.key
+        val trailingWorkKey = entries.findTrailingWorkKey()
         val oldCount = (if (changed + 1 < starts.size) starts[changed + 1] else rows.size) - start
         val next = ArrayList<AgentTimelineRow>(oldCount)
         next.addWorkGroupRows(current, trailingWorkKey, expanded, streaming, retained, current.key in folded)

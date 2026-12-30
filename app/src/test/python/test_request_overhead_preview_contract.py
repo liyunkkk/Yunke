@@ -36,8 +36,9 @@ class RequestOverheadPreviewContractTest(unittest.TestCase):
 
     def test_promotion_replaces_pending_draft_request(self):
         app = self.text('ui/app/AgentAppState.kt')
-        promotion = app.split('conversationDrafts.promote(id)', 1)[1].split('assignPendingFolder(id)', 1)[0]
-        self.assertLess(promotion.index('selectedConversationId = id'), promotion.index('refreshRequestOverhead()'))
+        send = app.split('private fun startPreparedSend(', 1)[1].split('private fun promotePreparedConversation(', 1)[0]
+        self.assertLess(send.index('promotePreparedConversation(sourceId, conversationId)'),
+                        send.index('if (admitted && startsConversation) refreshRequestOverhead()'))
         self.assertIn('conversationSubAgentPreferences.revision.collectLatest { refreshRequestOverhead() }', app)
 
     def test_send_reestimates_frozen_config_and_publishes_only_on_main(self):

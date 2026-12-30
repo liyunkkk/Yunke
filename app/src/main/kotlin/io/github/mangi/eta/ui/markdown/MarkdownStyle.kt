@@ -7,8 +7,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 正文与思考共用同一套渲染器，只在字号、颜色与留白上区分层级。 */
@@ -32,10 +34,15 @@ internal class MarkdownStyle(
     val codeBackground: Color,
     val tableHeaderBackground: Color,
     val inline: MarkdownInlineStyle,
+    val codeHeaderBackground: Color = Color.Transparent,
+    val codeOutline: Color = Color.Transparent,
 ) {
+    val listMarkerText: TextStyle = body.copy(fontWeight = FontWeight.Normal, fontFeatureSettings = "'tnum' 1")
+
     fun withInline(next: MarkdownInlineStyle): MarkdownStyle = MarkdownStyle(
         tone, body, headings, code, table, textColor, secondaryColor, markerColor,
         dividerColor, codeBackground, tableHeaderBackground, next,
+        codeHeaderBackground, codeOutline,
     )
     fun heading(level: Int): TextStyle = headings[(level - 1).coerceIn(0, headings.lastIndex)]
 
@@ -53,41 +60,48 @@ internal class MarkdownStyle(
         codeBackground = codeBackground,
         tableHeaderBackground = tableHeaderBackground,
         inline = inline,
+        codeHeaderBackground = codeHeaderBackground,
+        codeOutline = codeOutline,
+    )
+}
+
+/** 聊天使用独立字阶；保留系统字体、字号缩放和无障碍字重调节。 */
+internal fun chatMarkdownBodyStyle(tone: MarkdownTone, color: Color): TextStyle {
+    val answer = tone == MarkdownTone.Answer
+    return TextStyle(
+        color = color,
+        fontSize = if (answer) 16.sp else 14.sp,
+        lineHeight = if (answer) ANSWER_LINE_HEIGHT_SP.sp else THINKING_LINE_HEIGHT_SP.sp,
+        fontWeight = FontWeight.Normal,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
     )
 }
 
 @Composable
 internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
     val colors = MiuixTheme.colorScheme
-    val textStyles = MiuixTheme.textStyles
-    // Miuix keeps these provider objects stable and updates their state fields
-    // in place. Read immutable values outside remember so theme changes both
-    // invalidate this composition and replace the prepared inline-style target.
+    // Read immutable colors outside remember: Miuix updates the provider in place.
     val onSurface = colors.onSurface
     val secondaryColor = colors.onSurfaceVariantSummary
     val primary = colors.primary
     val outline = colors.outline
     val surfaceContainer = colors.surfaceContainer
-    val body1 = textStyles.body1
-    val body2 = textStyles.body2
-    return remember(tone, onSurface, secondaryColor, primary, outline, surfaceContainer, body1, body2) {
+    val palette = LocalTintedSurfacePalette.current
+    return remember(tone, onSurface, secondaryColor, primary, outline, surfaceContainer, palette) {
         val answer = tone == MarkdownTone.Answer
         val textColor = if (answer) onSurface else secondaryColor
-        val body = (if (answer) body1 else body2).copy(
-            fontSize = if (answer) 16.sp else 14.sp,
-            lineHeight = if (answer) ANSWER_LINE_HEIGHT_SP.sp else THINKING_LINE_HEIGHT_SP.sp,
-            color = textColor,
-        )
-        // 聊天里的标题只是段落强调，不是页面标题：字号克制，层级主要靠字重区分。
+        val body = chatMarkdownBodyStyle(tone, textColor)
+        val heading = body.copy(fontWeight = FontWeight.SemiBold)
         val headings = if (answer) {
             listOf(
-                body.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
-                body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
-                body.copy(fontSize = 17.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
-                body.copy(fontWeight = FontWeight.SemiBold),
+                heading.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                heading.copy(fontSize = 18.sp, lineHeight = 25.2.sp),
+                heading.copy(fontSize = 16.5.sp, lineHeight = 24.sp),
+                heading.copy(lineHeight = 23.2.sp),
+                heading.copy(fontSize = 15.sp, lineHeight = 21.75.sp),
             )
         } else {
-            listOf(body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+            listOf(heading.copy(fontSize = 15.sp))
         }
         MarkdownStyle(
             tone = tone,
@@ -104,12 +118,14 @@ internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
             secondaryColor = secondaryColor,
             markerColor = if (answer) onSurface.copy(alpha = 0.55f) else secondaryColor,
             dividerColor = outline.copy(alpha = 0.6f),
-            codeBackground = surfaceContainer,
-            tableHeaderBackground = surfaceContainer,
+            codeBackground = palette?.codeBg ?: surfaceContainer,
+            tableHeaderBackground = palette?.codeHeader ?: surfaceContainer,
             inline = MarkdownInlineStyle(
                 linkColor = primary,
-                codeBackground = onSurface.copy(alpha = 0.07f),
+                codeBackground = palette?.codeBg ?: onSurface.copy(alpha = 0.07f),
             ),
+            codeHeaderBackground = palette?.codeHeader ?: Color.Transparent,
+            codeOutline = palette?.codeOutline ?: Color.Transparent,
         )
     }
 }

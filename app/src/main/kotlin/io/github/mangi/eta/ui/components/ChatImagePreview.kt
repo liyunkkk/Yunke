@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -122,6 +123,16 @@ internal fun collectPreviewableChatImages(
                 }
             }
             is AgentMessageUi -> imageSources(message).forEach(out::add)
+            is io.github.mangi.eta.ui.model.ToolActivityMessageUi -> {
+                if (message.toolName == io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog.TOOL_NAME) {
+                    io.github.mangi.eta.agent.deliverable.PresentFilesActivityPayload.decode(message.command)
+                        ?.files
+                        ?.filter { it.isImage }
+                        ?.forEach { file ->
+                            file.resolvedPath.trim().takeIf { it.isNotEmpty() }?.let(out::add)
+                        }
+                }
+            }
             else -> Unit
         }
     }
@@ -538,12 +549,26 @@ private fun ChatVideoPreviewPlayer(
 /** Prepared document image entry; no AST traversal or reparsing in composition. */
 @Composable
 internal fun ChatDocumentImage(source: String, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor = MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)
     DisableSelection {
-        ChatRemoteClickableImage(
-            source = source,
-            modifier = modifier.fillMaxWidth().heightIn(max = 320.dp).clip(RoundedCornerShape(14.dp)),
-            contentScale = ContentScale.Fit,
-            compactLoading = false,
-        )
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f), shape)
+                .border(0.6.dp, borderColor, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            ChatRemoteClickableImage(
+                source = source,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .clip(shape),
+                contentScale = ContentScale.Fit,
+                compactLoading = false,
+            )
+        }
     }
 }

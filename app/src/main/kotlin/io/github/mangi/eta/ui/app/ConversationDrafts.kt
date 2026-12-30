@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -17,7 +18,19 @@ internal class ConversationDrafts(
 ) {
     private val fields = mutableMapOf<String, TextFieldState>()
     private val observers = mutableMapOf<String, Job>()
-    private fun key(conversationId: String?) = conversationId?.let { "conversation:$it" } ?: "new-conversation"
+
+    fun hasDraft(conversationId: String): Boolean =
+        fields[key(conversationId)]?.text?.isNotEmpty() ?: hasStoredDraft(preferences, conversationId)
+
+    companion object {
+        fun preferences(context: Context): SharedPreferences =
+            context.getSharedPreferences("conversation_input_drafts", Context.MODE_PRIVATE)
+
+        private fun key(conversationId: String?) = conversationId?.let { "conversation:$it" } ?: "new-conversation"
+
+        fun hasStoredDraft(preferences: SharedPreferences, conversationId: String): Boolean =
+            !preferences.getString(key(conversationId), null).isNullOrEmpty()
+    }
 
     fun field(conversationId: String?): TextFieldState {
         val key = key(conversationId)

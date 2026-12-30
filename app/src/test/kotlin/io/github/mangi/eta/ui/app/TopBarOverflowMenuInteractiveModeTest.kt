@@ -2,30 +2,22 @@ package io.github.mangi.eta.ui.app
 
 import android.app.Application
 import android.content.SharedPreferences
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
-import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.AgentTaskSurface
 import io.github.mangi.eta.agent.device.AgentTaskSurfaceMode
 import io.github.mangi.eta.config.InteractiveModePreference
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.ui.navigation.AppRoute
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,8 +37,8 @@ class TopBarOverflowMenuInteractiveModeTest {
     private lateinit var previousMode: AgentTaskSurfaceMode
     private lateinit var preferences: SharedPreferences
     private var previousInteractiveValue: Any? = null
-    private var autoCompressChanges = 0
-    private var terminalOpens = 0
+    private var newConversationClicks = 0
+    private var workbenchOpens = 0
 
     @Before fun seedBackgroundSetting() {
         Prefs.initLocal(RuntimeEnvironment.getApplication())
@@ -55,6 +47,8 @@ class TopBarOverflowMenuInteractiveModeTest {
         previousInteractiveValue = preferences.all[InteractiveModePreference.PREF_KEY]
         preferences.edit().remove(InteractiveModePreference.PREF_KEY).commit()
         AgentTaskSurface.save(AgentTaskSurfaceMode.BACKGROUND)
+        newConversationClicks = 0
+        workbenchOpens = 0
     }
 
     @After fun restoreSetting() {
@@ -73,168 +67,61 @@ class TopBarOverflowMenuInteractiveModeTest {
         editor.commit()
     }
 
-    @Test fun autoCompressRemainsVisibleAtFullHeightWithoutChangingItsValue() {
-        render()
-        openMenu()
-        compose.onNodeWithText(label(R.string.action_auto_compress_context)).assertIsDisplayed()
-        compose.runOnIdle { assertEquals(0, autoCompressChanges) }
-    }
+    @Test fun homeTopBarShowsN1DualButtonsAndKeepsInteractiveModeDefaultEnabled() {
+        renderHomeShell()
+        newChatButton().assertIsDisplayed().assertHasClickAction()
+        workbenchButton().assertIsDisplayed().assertHasClickAction()
 
-    @Test fun backgroundSettingIsNotOverwrittenByCompositionOrOpeningTheMenu() {
-        render()
-        assertStored(AgentTaskSurfaceMode.BACKGROUND)
-        openMenu()
-        row().assertIsDisplayed().assertHasClickAction()
-        switch().assertIsDisplayed().assertHasClickAction().assertIsOff()
-        compose.onNodeWithText(label(R.string.action_interactive_mode)).assertIsDisplayed()
-        assertStored(AgentTaskSurfaceMode.BACKGROUND)
-        compose.runOnIdle { assertFalse(preferences.contains(InteractiveModePreference.PREF_KEY)) }
-    }
-
-    @Test fun askLocationDoesNotEnableOrInitializeTheIndependentSwitch() {
-        AgentTaskSurface.save(AgentTaskSurfaceMode.ASK)
-        render()
-        openMenu()
-        switch().assertIsOff()
-        assertStored(AgentTaskSurfaceMode.ASK)
-        compose.runOnIdle { assertFalse(preferences.contains(InteractiveModePreference.PREF_KEY)) }
-    }
-
-    @Test fun persistedIndependentTrueIsUsedOnFirstCompositionWithoutChangingForeground() {
-        AgentTaskSurface.save(AgentTaskSurfaceMode.FOREGROUND)
-        preferences.edit().putBoolean(InteractiveModePreference.PREF_KEY, true).commit()
-        render()
-        openMenu()
-        switch().assertIsOn()
-        assertEnabled(true)
-        assertStored(AgentTaskSurfaceMode.FOREGROUND)
-    }
-
-    @Test fun rowAndSwitchToggleIndependentlyOfForegroundWithoutDismissing() =
-        exerciseRealTouches(AgentTaskSurfaceMode.FOREGROUND)
-
-    @Test fun rowAndSwitchToggleIndependentlyOfBackgroundWithoutDismissing() =
-        exerciseRealTouches(AgentTaskSurfaceMode.BACKGROUND)
-
-    @Test fun rowAndSwitchToggleIndependentlyOfAskWithoutDismissing() =
-        exerciseRealTouches(AgentTaskSurfaceMode.ASK)
-
-    private fun exerciseRealTouches(mode: AgentTaskSurfaceMode) {
-        AgentTaskSurface.save(mode)
-        render()
-        openMenu()
-        switch().assertIsOff()
-        // Hit the row away from its independently clickable trailing switch.
-        row().performTouchInput { click(Offset(width * 0.35f, center.y)) }
-        assertStored(mode)
-        assertEnabled(true)
-        switch().assertIsOn()
-        assertMenuStillOpen()
-
-        switch().performTouchInput { click() }
-        assertStored(mode)
-        assertEnabled(false)
-        switch().assertIsOff()
-        assertMenuStillOpen()
-
-        // Repeat touches after the exit lifetime, including each control in both directions.
-        switch().performTouchInput { click() }
-        assertStored(mode)
-        assertEnabled(true)
-        switch().assertIsOn()
-        assertMenuStillOpen()
-        row().performTouchInput { click(Offset(width * 0.35f, center.y)) }
-        assertStored(mode)
-        assertEnabled(false)
-        switch().assertIsOff()
-        assertMenuStillOpen()
         compose.runOnIdle {
-            assertEquals(0, autoCompressChanges)
-            assertEquals(0, terminalOpens)
+            assertTrue(InteractiveModePreference.read(preferences))
+            assertFalse(preferences.contains(InteractiveModePreference.PREF_KEY))
+            assertEquals(AgentTaskSurfaceMode.BACKGROUND, AgentTaskSurface.stored())
+        }
+
+        newChatButton().performTouchInput { click() }
+        workbenchButton().performTouchInput { click() }
+
+        compose.runOnIdle {
+            assertEquals(1, newConversationClicks)
+            assertEquals(1, workbenchOpens)
+            assertEquals(AgentTaskSurfaceMode.BACKGROUND, AgentTaskSurface.stored())
+            assertTrue(InteractiveModePreference.read(preferences))
         }
     }
 
-    @Test fun settingsLocationChangesNeverChangeTheSwitchButIndependentWritesRefreshIt() {
-        render()
-        // A settings-page write before the popup is mounted must not turn the switch on.
-        compose.runOnIdle { AgentTaskSurface.save(AgentTaskSurfaceMode.ASK) }
-        openMenu()
-        switch().assertIsOff()
-        assertStored(AgentTaskSurfaceMode.ASK)
-        AgentTaskSurfaceMode.entries.forEach { mode ->
-            compose.runOnIdle { AgentTaskSurface.save(mode) }
-            switch().assertIsOff()
-            assertEnabled(false)
-            assertStored(mode)
-            assertMenuStillOpen()
-        }
-
-        // The independently observed key, not the settings location, changes the UI.
-        compose.runOnIdle { preferences.edit().putBoolean(InteractiveModePreference.PREF_KEY, true).commit() }
-        switch().assertIsOn()
-        assertEnabled(true)
-        AgentTaskSurfaceMode.entries.forEach { mode ->
-            compose.runOnIdle { AgentTaskSurface.save(mode) }
-            switch().assertIsOn()
-            assertEnabled(true)
-            assertStored(mode)
-            assertMenuStillOpen()
-        }
-        compose.runOnIdle { preferences.edit().putBoolean(InteractiveModePreference.PREF_KEY, false).commit() }
-        switch().assertIsOff()
-        assertEnabled(false)
-        assertStored(AgentTaskSurfaceMode.BACKGROUND)
-        assertMenuStillOpen()
-    }
-
-    private fun render() {
+    private fun renderHomeShell() {
         compose.setContent {
             MiuixTheme(colors = lightColorScheme()) {
                 MaterialTheme {
-                    Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.align(Alignment.TopEnd)) {
-                            TopBarOverflowMenu(
-                                onNewConversation = {},
-                                onOpenTerminal = { terminalOpens++ },
-                                onOpenBrowser = {},
-                                onOpenWorkspace = {},
-                                autoCompressEnabled = false,
-                                onToggleAutoCompress = { autoCompressChanges++ },
-                            )
-                        }
-                    }
+                    AgentAppShell(
+                        currentRoute = AppRoute.Home,
+                        isCurrentRoute = true,
+                        conversationPaneState = null,
+                        currentConversationTitle = "YUNKe",
+                        isConversationPaneOpen = false,
+                        onBack = {},
+                        onOpenConversationPane = {},
+                        onDismissConversationPane = {},
+                        onSearchConversations = {},
+                        onNewConversation = { newConversationClicks++ },
+                        onOpenWorkbench = { workbenchOpens++ },
+                        onOpenTerminal = {},
+                        onOpenBrowser = {},
+                        onOpenWorkspace = {},
+                        onSelectConversation = {},
+                        onConversationRename = {},
+                        onConversationDelete = {},
+                        onOpenUsageStats = {},
+                        onOpenSkills = {},
+                        onOpenPermissions = {},
+                        onOpenSettings = {},
+                        onOpenModelProviders = {},
+                    ) {}
                 }
             }
         }
     }
 
-    private fun openMenu() {
-        compose.onNodeWithContentDescription(label(R.string.action_more))
-            .performTouchInput { click() }
-        row().assertIsDisplayed()
-    }
-
-    private fun assertMenuStillOpen() {
-        // Longer than the menu's 160 ms retained exit lifetime.
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
-        row().assertIsDisplayed()
-        switch().assertIsDisplayed()
-        compose.onNodeWithText(label(R.string.action_search_history)).assertIsDisplayed()
-    }
-
-    private fun assertStored(mode: AgentTaskSurfaceMode) {
-        compose.runOnIdle { assertEquals(mode, AgentTaskSurface.stored()) }
-    }
-
-    private fun assertEnabled(enabled: Boolean) {
-        compose.runOnIdle {
-            assertEquals(enabled, InteractiveModePreference().enabled)
-            assertEquals(enabled, InteractiveModePreference.read(preferences))
-        }
-    }
-
-    private fun row() = compose.onNodeWithTag("top-bar-interactive-mode-row")
-    private fun switch() = compose.onNodeWithTag("top-bar-interactive-mode-switch", useUnmergedTree = true)
-    private fun label(id: Int) = RuntimeEnvironment.getApplication().getString(id)
+    private fun newChatButton() = compose.onNodeWithTag("home-top-bar-new-conversation")
+    private fun workbenchButton() = compose.onNodeWithTag("home-top-bar-workbench")
 }

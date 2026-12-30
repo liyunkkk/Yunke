@@ -78,19 +78,26 @@ fun AgentAppTheme(
         appearance.themeMode == AppearanceThemeMode.DARK -> ColorSchemeMode.MonetDark
         else -> ColorSchemeMode.MonetSystem
     }
-    val systemSeedColor = if (
-        appearance.monetEnabled &&
+    val systemDynamicPrimary = if (
         appearance.accentColor == AppearanceAccentColor.SYSTEM &&
-        appearance.paletteStyle != AppearancePaletteStyle.TONAL_SPOT
+        (
+            (appearance.monetEnabled && appearance.paletteStyle != AppearancePaletteStyle.TONAL_SPOT) ||
+                appearance.tintedBackgroundEnabled
+        )
     ) {
         platformDynamicColors(isDark).primary
     } else {
         null
     }
+    val selectedManualSeed = when (appearance.accentColor) {
+        AppearanceAccentColor.SYSTEM -> null
+        AppearanceAccentColor.CUSTOM -> customHueToSeedColor(appearance.customAccentHue)
+        else -> appearance.accentColor.seedColor()
+    }
     val keyColor = when {
         !appearance.monetEnabled -> null
-        appearance.accentColor == AppearanceAccentColor.SYSTEM -> systemSeedColor
-        else -> appearance.accentColor.seedColor()
+        appearance.accentColor == AppearanceAccentColor.SYSTEM -> systemDynamicPrimary
+        else -> selectedManualSeed
     }
     val controller = remember(appearance, colorSchemeMode, keyColor, isDark) {
         ThemeController(
@@ -119,28 +126,75 @@ fun AgentAppTheme(
 
     MiuixTheme(controller = controller) {
         val baseMiuixColors = MiuixTheme.colorScheme
-        val pureBlack = appearance.monetEnabled && appearance.pureBlackEnabled && isDark
-        // COUI 下无莫奈开关，手动选择的主题色始终生效；Miuix 下在莫奈关闭时生效。
-        // 选“默认/系统取色”时保持各自默认蓝；背景、卡片、文字等中性色不变。
-        val applyManualAccent = (appearance.uiStyle == AppearanceUiStyle.COUI || !appearance.monetEnabled) &&
-            appearance.accentColor != AppearanceAccentColor.SYSTEM
-        val customAccent: Color? = if (applyManualAccent) {
-            appearance.accentColor.seedColor().let { seed -> if (isDark) lerp(seed, Color.White, 0.28f) else seed }
-        } else {
-            null
+        val pureBlack = (appearance.monetEnabled || appearance.tintedBackgroundEnabled) &&
+            appearance.pureBlackEnabled && isDark
+        // 仅当用户主动开启「全局背景跟随主题色」时派生微染全局色板；默认关闭时为 null，严格保持当前纯白/中性深灰底色。
+        val tintedPalette: TintedSurfacePalette? = remember(
+            appearance.tintedBackgroundEnabled,
+            appearance.accentColor,
+            appearance.customAccentHue,
+            appearance.pureBlackEnabled,
+            isDark,
+            systemDynamicPrimary,
+        ) {
+            if (!appearance.tintedBackgroundEnabled) {
+                null
+            } else {
+                val effectiveSeed = resolveEffectiveAccentSeed(
+                    appearance = appearance,
+                    systemPrimary = systemDynamicPrimary,
+                )
+                deriveTintedSurfacePalette(
+                    seed = effectiveSeed,
+                    isDark = isDark,
+                    pureBlack = appearance.pureBlackEnabled,
+                    choice = if (appearance.accentColor == AppearanceAccentColor.SYSTEM && systemDynamicPrimary == null) {
+                        AppearanceAccentColor.MIST
+                    } else {
+                        appearance.accentColor
+                    },
+                )
+            }
         }
-        val customOnAccent: Color? = customAccent?.let { if (it.luminance() > 0.5f) Color(0xE6000000) else Color.White }
+        // COUI 下无莫奈开关，手动选择的主题色始终生效；Miuix 下在莫奈关闭时生效。
+        // 选“默认/系统取色”且未开全局微染背景时保持各自默认蓝与中性底色。
+        val applyManualAccent = (appearance.uiStyle == AppearanceUiStyle.COUI || !appearance.monetEnabled) &&
+            selectedManualSeed != null
+        val customAccent: Color? = when {
+            tintedPalette != null -> tintedPalette.accent
+            applyManualAccent && selectedManualSeed != null -> {
+                if (isDark) lerp(selectedManualSeed, Color.White, 0.28f) else selectedManualSeed
+            }
+            else -> null
+        }
+        val customOnAccent: Color? = when {
+            tintedPalette != null -> tintedPalette.onAccent
+            customAccent != null -> if (customAccent.luminance() > 0.5f) Color(0xE6000000) else Color.White
+            else -> null
+        }
         val couiPreset = if (isDark) CouiPresets.Dark else CouiPresets.Light
-        val couiNative = if (customAccent != null && customOnAccent != null) {
-            couiPreset.copy(
+        val couiNative = when {
+            tintedPalette != null -> couiPreset.copy(
+                background = tintedPalette.pageBg,
+                surface = tintedPalette.pageBg,
+                menuSurface = tintedPalette.sheetBg,
+                onSurface = tintedPalette.ink,
+                onSurfaceVariant = tintedPalette.mutedInk,
+                outlineVariant = tintedPalette.outline,
+                accent = tintedPalette.accent,
+                onAccent = tintedPalette.onAccent,
+                accentOnSurface = tintedPalette.accent,
+                checkboxAccent = tintedPalette.accent,
+                menuCheckboxAccent = tintedPalette.accent,
+            )
+            customAccent != null && customOnAccent != null -> couiPreset.copy(
                 accent = customAccent,
                 onAccent = customOnAccent,
                 accentOnSurface = customAccent,
                 checkboxAccent = customAccent,
                 menuCheckboxAccent = customAccent,
             )
-        } else {
-            couiPreset
+            else -> couiPreset
         }
         val themedMiuixColors = remember(
             baseMiuixColors,
@@ -148,8 +202,32 @@ fun AgentAppTheme(
             pureBlack,
             isDark,
             customAccent,
+            tintedPalette,
         ) {
             when {
+                tintedPalette != null -> baseMiuixColors.copy(
+                    primary = tintedPalette.accent,
+                    onPrimary = tintedPalette.onAccent,
+                    primaryContainer = tintedPalette.accentContainer,
+                    onPrimaryContainer = tintedPalette.onAccentContainer,
+                    secondary = tintedPalette.secondary,
+                    secondaryContainer = tintedPalette.secondaryContainer,
+                    onSecondaryContainer = tintedPalette.ink,
+                    background = tintedPalette.pageBg,
+                    surface = tintedPalette.pageBg,
+                    surfaceVariant = tintedPalette.subtleBg,
+                    surfaceContainer = tintedPalette.cardBg,
+                    surfaceContainerHigh = tintedPalette.subtleBg,
+                    surfaceContainerHighest = tintedPalette.strongestBg,
+                    onBackground = tintedPalette.ink,
+                    onSurface = tintedPalette.ink,
+                    onSurfaceContainer = tintedPalette.ink,
+                    onSurfaceSecondary = tintedPalette.mutedInk,
+                    onSurfaceVariantSummary = tintedPalette.faintInk,
+                    onSurfaceVariantActions = tintedPalette.mutedInk,
+                    outline = tintedPalette.outline,
+                    dividerLine = tintedPalette.outline,
+                )
                 appearance.uiStyle == AppearanceUiStyle.COUI -> {
                     val accentContainer = couiNative.accent.copy(alpha = if (isDark) 0.22f else 0.12f)
                     baseMiuixColors.copy(
@@ -181,8 +259,8 @@ fun AgentAppTheme(
                 )
                 else -> baseMiuixColors
             }.let { colors ->
-                // Miuix 风格下同样套用所选主题色（COUI 分支已在 couiNative 里处理）。
-                if (customAccent != null && customOnAccent != null && appearance.uiStyle != AppearanceUiStyle.COUI) {
+                // Miuix 风格下同样套用所选主题色（COUI 与微染分支已处理）。
+                if (tintedPalette == null && customAccent != null && customOnAccent != null && appearance.uiStyle != AppearanceUiStyle.COUI) {
                     val container = customAccent.copy(alpha = if (isDark) 0.22f else 0.12f)
                     colors.copy(
                         primary = customAccent,
@@ -241,6 +319,7 @@ fun AgentAppTheme(
                 LocalContentColor provides themedMiuixColors.onBackground,
                 LocalAppearanceSettings provides appearance,
                 LocalUiStyle provides appearance.uiStyle,
+                LocalTintedSurfacePalette provides tintedPalette,
                 LocalCouiDarkTheme provides isDark,
                 // 关闭常驻 AGSL 轮廓光着色器，避免滚动与页面切换时在按钮层频繁提交 RuntimeShader。
                 LocalCouiContourGlowEnabled provides false,
@@ -339,12 +418,20 @@ internal fun AppearanceAccentColor.seedColor(): Color = when (this) {
     AppearanceAccentColor.YELLOW -> Color(0xFFC78A00)
     AppearanceAccentColor.GREEN -> Color(0xFF1B8A4E)
     AppearanceAccentColor.TEAL -> Color(0xFF00838F)
+    AppearanceAccentColor.MIST -> Color(0xFF3B76CC)
+    AppearanceAccentColor.DAIQING -> Color(0xFF327A73)
+    AppearanceAccentColor.DUSK -> Color(0xFF6C54A8)
+    AppearanceAccentColor.TURQUOISE -> Color(0xFF21858C)
+    AppearanceAccentColor.AMBER -> Color(0xFFB67422)
+    AppearanceAccentColor.GRAPHITE -> Color(0xFF5A6370)
+    AppearanceAccentColor.CUSTOM -> customHueToSeedColor(io.github.mangi.eta.data.model.DEFAULT_CUSTOM_ACCENT_HUE)
 }
 
 @Composable
 private fun miuixBackedMaterialColors(isDark: Boolean): androidx.compose.material3.ColorScheme {
     val c = MiuixTheme.colorScheme
-    return remember(c, isDark) {
+    val tinted = LocalTintedSurfacePalette.current
+    return remember(c, isDark, tinted) {
         if (isDark) {
             materialDarkColorScheme(
                 primary = c.primary, onPrimary = c.onPrimary,
@@ -356,7 +443,8 @@ private fun miuixBackedMaterialColors(isDark: Boolean): androidx.compose.materia
                 surfaceVariant = c.surfaceVariant, onSurfaceVariant = c.onSurfaceSecondary,
                 error = c.error, onError = c.onError,
                 errorContainer = c.errorContainer, onErrorContainer = c.onErrorContainer,
-                outline = c.outline, outlineVariant = c.outline, surfaceTint = c.primary,
+                outline = tinted?.fieldOutline ?: c.outline, outlineVariant = c.outline,
+                surfaceTint = if (tinted != null) Color.Transparent else c.primary,
                 surfaceContainer = c.surfaceContainer, surfaceContainerHigh = c.surfaceContainerHigh,
                 surfaceContainerHighest = c.surfaceContainerHigh,
                 surfaceContainerLow = c.surface, surfaceContainerLowest = c.surface,
@@ -372,7 +460,8 @@ private fun miuixBackedMaterialColors(isDark: Boolean): androidx.compose.materia
                 surfaceVariant = c.surfaceVariant, onSurfaceVariant = c.onSurfaceSecondary,
                 error = c.error, onError = c.onError,
                 errorContainer = c.errorContainer, onErrorContainer = c.onErrorContainer,
-                outline = c.outline, outlineVariant = c.outline, surfaceTint = c.primary,
+                outline = tinted?.fieldOutline ?: c.outline, outlineVariant = c.outline,
+                surfaceTint = if (tinted != null) Color.Transparent else c.primary,
                 surfaceContainer = c.surfaceContainer, surfaceContainerHigh = c.surfaceContainerHigh,
                 surfaceContainerHighest = c.surfaceContainerHigh,
                 surfaceContainerLow = c.surface, surfaceContainerLowest = c.surface,

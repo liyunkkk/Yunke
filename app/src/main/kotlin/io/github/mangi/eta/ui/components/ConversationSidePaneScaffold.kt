@@ -294,7 +294,8 @@ fun ConversationSidePaneScaffold(
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = backHandlerEnabled,
-            scrimColor = MiuixTheme.colorScheme.windowDimming,
+            scrimColor = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current?.scrim
+                ?: MiuixTheme.colorScheme.windowDimming,
             modifier = Modifier.fillMaxSize(),
             drawerContent = {
                 ConversationPanePanel(
@@ -386,10 +387,11 @@ private fun ConversationPanePanel(
     }
     val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
     val couiDark = if (isCoui) CouiTheme.isDark else false
-    val paneBg = if (isCoui) {
-        CouiPageDefaults.themeColors(couiDark).background
-    } else {
-        MiuixTheme.colorScheme.surface
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val paneBg = when {
+        tinted != null -> tinted.sheetBg
+        isCoui -> CouiPageDefaults.themeColors(couiDark).background
+        else -> MiuixTheme.colorScheme.surface
     }
     Surface(
         modifier = modifier
@@ -534,10 +536,11 @@ private fun PaneSearchRow(
     }
     val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
     val couiDark = if (isCoui) CouiTheme.isDark else false
-    val searchBg = if (isCoui) {
-        CouiPageDefaults.themeColors(couiDark).card
-    } else {
-        MiuixTheme.colorScheme.surfaceContainerHigh
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val searchBg = when {
+        tinted != null -> tinted.cardBg
+        isCoui -> CouiPageDefaults.themeColors(couiDark).card
+        else -> MiuixTheme.colorScheme.surfaceContainerHigh
     }
     val searchBorder = if (isCoui) {
         if (couiDark) Color(0x1EFFFFFF) else Color(0x0F000000)
@@ -615,10 +618,11 @@ private fun PaneDrawerActions(
     val view = LocalView.current
     val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
     val couiDark = if (isCoui) CouiTheme.isDark else false
-    val circleBg = if (isCoui) {
-        CouiPageDefaults.themeColors(couiDark).card
-    } else {
-        MiuixTheme.colorScheme.surfaceContainerHigh
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val circleBg = when {
+        tinted != null -> tinted.cardBg
+        isCoui -> CouiPageDefaults.themeColors(couiDark).card
+        else -> MiuixTheme.colorScheme.surfaceContainerHigh
     }
     val circleBorder = if (isCoui) {
         if (couiDark) Color(0x1EFFFFFF) else Color(0x0F000000)
@@ -1118,8 +1122,10 @@ private fun DrawerChip(
 ) {
     val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
     val couiDark = if (isCoui) CouiTheme.isDark else false
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
     val background = when {
         selected -> MiuixTheme.colorScheme.primary
+        tinted != null -> tinted.cardBg
         isCoui -> CouiPageDefaults.themeColors(couiDark).card
         else -> MiuixTheme.colorScheme.surfaceContainerHigh
     }
@@ -1213,14 +1219,15 @@ private fun ConversationTextRow(
     val view = LocalView.current
     val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
     val couiDark = if (isCoui) CouiTheme.isDark else false
-    val selectedBg = if (isCoui) {
-        androidx.compose.ui.graphics.lerp(
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val selectedBg = when {
+        tinted != null -> tinted.bubbleBg
+        isCoui -> androidx.compose.ui.graphics.lerp(
             CouiPageDefaults.themeColors(couiDark).card,
             MiuixTheme.colorScheme.primary,
             if (couiDark) 0.22f else 0.11f,
         )
-    } else {
-        MiuixTheme.colorScheme.primaryContainer
+        else -> MiuixTheme.colorScheme.primaryContainer
     }
     val selectedBorder = if (selected && isCoui) {
         MiuixTheme.colorScheme.primary.copy(alpha = if (couiDark) 0.24f else 0.16f)
@@ -1445,10 +1452,11 @@ private fun PaneFooterBar(
     var showShortcutsMenu by remember { mutableStateOf(false) }
     val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
     val couiDark = if (isCoui) CouiTheme.isDark else false
-    val circleBg = if (isCoui) {
-        CouiPageDefaults.themeColors(couiDark).card
-    } else {
-        MiuixTheme.colorScheme.primaryContainer
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val circleBg = when {
+        tinted != null -> tinted.cardBg
+        isCoui -> CouiPageDefaults.themeColors(couiDark).card
+        else -> MiuixTheme.colorScheme.primaryContainer
     }
     val circleBorder = if (isCoui) {
         if (couiDark) Color(0x1EFFFFFF) else Color(0x0F000000)

@@ -16,8 +16,8 @@ import io.github.mangi.eta.ui.model.isSteerSupplement
  *
  * The fast path accepts payload replacement of AgentMessageUi at the SAME source
  * slot and ID, with every other source object unchanged. Terminal ordering reads
- * an assistant's ID/type, not its body or streaming flags, and assistants are
- * individual Message entries rather than work-group members. Every structural
+ * the assistant's ID/type; delivery ordering only reads whether its body is blank.
+ * Assistants are individual Message entries rather than work-group members. Every structural
  * change uses the full projection except a certified unique assistant append
  * that cannot reorder a terminal run. Non-assistant replacements stay authoritative.
  * Duplicate source IDs disable the fast path: ordering may select a later payload
@@ -41,6 +41,8 @@ internal class AgentTimelineProjectionCache(
         if (previous != null && mapping != null && previous.size + 1 == messages.size) {
             val appended = messages.last() as? AgentMessageUi
             if (appended != null &&
+                // An answer arriving after a live delivery must be inserted before the card.
+                (entries.lastOrNull() as? AgentTimelineEntry.Message)?.message?.isPresentedFileActivity() != true &&
                 previous.indices.all { previous[it] === messages[it] } &&
                 previous.none { it.id == appended.id } &&
                 previous.canAppendAssistantAfterTerminalOrdering(appended)
@@ -60,6 +62,7 @@ internal class AgentTimelineProjectionCache(
                 val old = previous[changed]
                 val current = messages[changed]
                 if (old is AgentMessageUi && current is AgentMessageUi && old.id == current.id && old.isStreaming && current.isStreaming &&
+                    old.content.isBlank() == current.content.isBlank() &&
                     current.content.startsWith(old.content) && mapping[changed] >= 0) {
                     entries = entries.incrementalSnapshot().replacing(mapping[changed], AgentTimelineEntry.Message(current))
                     source = messages
@@ -92,7 +95,7 @@ internal class AgentTimelineProjectionCache(
                         break
                     }
                     if (old is AgentMessageUi && current is AgentMessageUi) {
-                        if (mapping[index] < 0) {
+                        if (mapping[index] < 0 || old.content.isBlank() != current.content.isBlank()) {
                             compatible = false
                             break
                         }
@@ -277,5 +280,5 @@ internal class AgentSpeechPrefaceCache(
 /** Same class: resume/retry filtering and work classification see an identical kind. */
 private fun AgentChatMessageUi.isWorkPayloadOf(current: AgentChatMessageUi): Boolean =
     (this is ThinkingMessageUi && current is ThinkingMessageUi) ||
-        (this is ToolActivityMessageUi && current is ToolActivityMessageUi) ||
+        (this is ToolActivityMessageUi && current is ToolActivityMessageUi && toolName == current.toolName) ||
         (this is ToolSummaryMessageUi && current is ToolSummaryMessageUi)

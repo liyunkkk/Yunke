@@ -87,6 +87,10 @@ internal object SettingsDataStore {
     private val APPEARANCE_MONET_ENABLED = booleanPreferencesKey("appearance_monet_enabled")
     private val APPEARANCE_PALETTE_STYLE = stringPreferencesKey("appearance_palette_style")
     private val APPEARANCE_ACCENT_COLOR = stringPreferencesKey("appearance_accent_color")
+    private val APPEARANCE_TINTED_BACKGROUND_ENABLED =
+        booleanPreferencesKey("appearance_tinted_background_enabled")
+    private val APPEARANCE_CUSTOM_ACCENT_HUE =
+        floatPreferencesKey("appearance_custom_accent_hue")
     private val APPEARANCE_PURE_BLACK_ENABLED = booleanPreferencesKey("appearance_pure_black_enabled")
     private val APPEARANCE_BLUR_ENABLED = booleanPreferencesKey("appearance_blur_enabled")
     private val APPEARANCE_TOP_BAR_BLUR_STYLE = stringPreferencesKey("appearance_top_bar_blur_style")
@@ -704,6 +708,9 @@ internal object SettingsDataStore {
             monetEnabled = this[APPEARANCE_MONET_ENABLED] ?: false,
             paletteStyle = AppearancePaletteStyle.fromPersistedValue(this[APPEARANCE_PALETTE_STYLE]),
             accentColor = AppearanceAccentColor.fromPersistedValue(this[APPEARANCE_ACCENT_COLOR]),
+            tintedBackgroundEnabled = this[APPEARANCE_TINTED_BACKGROUND_ENABLED] ?: false,
+            customAccentHue = this[APPEARANCE_CUSTOM_ACCENT_HUE]
+                ?: io.github.mangi.eta.data.model.DEFAULT_CUSTOM_ACCENT_HUE,
             pureBlackEnabled = this[APPEARANCE_PURE_BLACK_ENABLED] ?: false,
             blurEnabled = this[APPEARANCE_BLUR_ENABLED] ?: true,
             progressiveBlurEnabled = this[APPEARANCE_PROGRESSIVE_BLUR_ENABLED] ?: true,
@@ -731,6 +738,8 @@ internal object SettingsDataStore {
         this[APPEARANCE_MONET_ENABLED] = settings.monetEnabled
         this[APPEARANCE_PALETTE_STYLE] = settings.paletteStyle.persistedValue
         this[APPEARANCE_ACCENT_COLOR] = settings.accentColor.persistedValue
+        this[APPEARANCE_TINTED_BACKGROUND_ENABLED] = settings.tintedBackgroundEnabled
+        this[APPEARANCE_CUSTOM_ACCENT_HUE] = settings.customAccentHue
         this[APPEARANCE_PURE_BLACK_ENABLED] = settings.pureBlackEnabled
         this[APPEARANCE_BLUR_ENABLED] = settings.blurEnabled
         this[APPEARANCE_TOP_BAR_BLUR_STYLE] = settings.topBarBlurStyle.persistedValue

@@ -161,6 +161,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.haptics.TouchHaptics
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.deliverable.PresentFilesToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
@@ -495,15 +496,18 @@ internal fun ChatMessageItem(
             onToggle = onThinkingToggle,
         )
         is RunTraceMessageUi -> RunTraceRow(message = message, onClick = actions.onRunTraceClick, modifier = modifier)
-        is ToolActivityMessageUi -> if (message.toolName == ImageGenToolCatalog.TOOL_NAME) {
-            GeneratedImageMessageCard(
+        is ToolActivityMessageUi -> when (message.toolName) {
+            ImageGenToolCatalog.TOOL_NAME -> GeneratedImageMessageCard(
                 message = message,
                 assistantOverlay = compact,
                 onEditImage = actions.onEditGeneratedImage.takeIf { messageActionsEnabled },
                 modifier = modifier,
             )
-        } else {
-            ToolActivityInline(
+            PresentFilesToolCatalog.TOOL_NAME -> PresentedFilesMessageCard(
+                message = message,
+                modifier = modifier,
+            )
+            else -> ToolActivityInline(
                 message = message,
                 onOpenBrowser = actions.onOpenBrowser,
                 showBrowserShortcut = showBrowserShortcut,
@@ -703,7 +707,9 @@ private fun UserMessageBubble(
         val isDarkBubble = com.itos.coui.theme.LocalCouiDarkTheme.current ?: CouiTheme.isDark
         val bubblePrimary = MiuixTheme.colorScheme.primary
         val hasCustomAccent = LocalAppearanceSettings.current.accentColor != io.github.mangi.eta.data.model.AppearanceAccentColor.SYSTEM
+        val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
         val bubbleFillColor = when {
+            tinted != null -> tinted.bubbleBg
             isCouiBubble -> androidx.compose.ui.graphics.lerp(
                 if (isDarkBubble) Color(0xFF1E2024) else Color.White,
                 bubblePrimary,
@@ -736,7 +742,7 @@ private fun UserMessageBubble(
                             color = bubblePrimary,
                             shape = bubbleShape,
                         )
-                        isCouiBubble -> Modifier.border(
+                        isCouiBubble && tinted == null -> Modifier.border(
                             width = 0.5.dp,
                             color = bubblePrimary.copy(alpha = if (isDarkBubble) 0.22f else 0.14f),
                             shape = bubbleShape,
@@ -1010,8 +1016,10 @@ private fun AgentMessageBlock(
                     message.content.isNotBlank() -> {
                         Text(
                             text = message.content,
-                            style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onSurface,
+                            style = io.github.mangi.eta.ui.markdown.chatMarkdownBodyStyle(
+                                io.github.mangi.eta.ui.markdown.MarkdownTone.Answer,
+                                MiuixTheme.colorScheme.onSurface,
+                            ),
                             modifier = completedContentDrawLayer(Modifier, true),
                         )
                     }

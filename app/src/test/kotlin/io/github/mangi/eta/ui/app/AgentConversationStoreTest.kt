@@ -3,8 +3,16 @@ package io.github.mangi.eta.ui.app
 import android.content.Context
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.model.AgentCompactionArchive
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentFileReference
+import io.github.mangi.eta.agent.model.AgentFileReferenceKind
+import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.ui.model.PendingFileReferenceUi
+import java.io.File
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
@@ -567,64 +575,99 @@ class AgentConversationStoreTest {
     }
 
     @Test
-    fun explicitNewConversationsExistBeforeSendingAndSurviveSwitching() = withNavigationState { state ->
-        assertNull(state.conversationPaneState.selectedConversationId)
-        assertTrue(state.conversationPaneState.conversations.isEmpty())
-
-        state.createConversation()
-        val first = requireNotNull(state.conversationPaneState.selectedConversationId)
-        assertEquals(first, state.conversationPaneState.conversations.single().id)
-        assertTrue(state.homeState.messages.isEmpty())
-        state.currentDraftField().setTextAndPlaceCursorAtEnd("unsent first draft")
-
-        state.createConversation()
-        val second = requireNotNull(state.conversationPaneState.selectedConversationId)
-        assertTrue(first != second)
-        assertEquals(setOf(first, second), state.conversationPaneState.conversations.map { it.id }.toSet())
-        assertEquals("", state.currentDraftField().text.toString())
-        assertTrue(state.homeState.messages.isEmpty())
-
-        state.selectConversation(first)
-        assertEquals(first, state.conversationPaneState.selectedConversationId)
-        assertEquals("unsent first draft", state.currentDraftField().text.toString())
-        assertTrue(state.homeState.messages.isEmpty())
-        state.selectConversation(second)
-        assertEquals(second, state.conversationPaneState.selectedConversationId)
-        assertEquals("", state.currentDraftField().text.toString())
-        assertEquals(2, state.conversationPaneState.conversations.size)
+    fun repeatedNewAndWhitespaceSendNeverCreateHistory() = withNavigationState { state ->
+        repeat(3) {
+            state.createConversation()
+            assertNull(state.conversationPaneState.selectedConversationId)
+            assertTrue(state.homeState.messages.isEmpty())
+            state.currentDraftField().setTextAndPlaceCursorAtEnd("unsent draft")
+            state.sendCurrentMessage(" \n\t ")
+            assertEquals("unsent draft", state.currentDraftField().text.toString())
+            assertTrue(state.conversationPaneState.historyConversations.isEmpty())
+        }
+        assertTrue(AgentConversationStore.load(context).conversationsById.isEmpty())
     }
 
     @Test
-    fun explicitNewConversationBelongsToTheSelectedFolderImmediately() = withNavigationState { state ->
+    fun switchingHistoryDoesNotPublishOrOverwriteEitherDraft() {
+        val existing = "existing"
+        runBlocking {
+            AgentConversationStore.save(context, existing, mapOf(existing to emptyNavigationState().copy(
+                messages = listOf(UserMessageUi("user-old", "saved message")))),
+                mapOf(existing to "Saved"), mapOf(existing to 1L))
+        }
+        withNavigationState { state ->
+            state.currentDraftField().setTextAndPlaceCursorAtEnd("saved conversation draft")
+            state.createConversation()
+            val unbound = state.currentDraftField()
+            assertEquals("", unbound.text.toString())
+            unbound.setTextAndPlaceCursorAtEnd("unbound draft")
+            state.selectConversation(existing)
+            assertEquals("saved conversation draft", state.currentDraftField().text.toString())
+            state.createConversation()
+            assertNull(state.conversationPaneState.selectedConversationId)
+            assertTrue(state.homeState.messages.isEmpty())
+            assertEquals("unbound draft", state.currentDraftField().text.toString())
+            assertEquals(existing, state.conversationPaneState.historyConversations.single().id)
+            assertEquals(setOf(existing), AgentConversationStore.load(context).conversationsById.keys)
+        }
+    }
+
+    @Test
+    fun firstTextSendPublishesOneHistoryEntryInTheFolderCapturedAtNew() = withNavigationState { state ->
+        setSendModel(state)
         state.createFolder("Project")
         val folder = state.conversationPaneState.folders.single().id
         state.createConversation()
-        val id = requireNotNull(state.conversationPaneState.selectedConversationId)
-        assertEquals(folder, state.conversationPaneState.conversations.single().folderId)
         state.selectFolder(null)
-        assertTrue(state.conversationPaneState.conversations.isEmpty())
-        state.selectFolder(folder)
-        assertEquals(id, state.conversationPaneState.conversations.single().id)
+        assertTrue(state.conversationPaneState.historyConversations.isEmpty())
+        state.currentDraftField().setTextAndPlaceCursorAtEnd("first task")
+        state.sendCurrentMessage()
+        val item = state.conversationPaneState.historyConversations.single()
+        assertEquals(item.id, state.conversationPaneState.selectedConversationId)
+        assertEquals(folder, item.folderId)
+        assertEquals("first task", state.homeState.messages.filterIsInstance<UserMessageUi>().single().content)
+        assertEquals("", state.currentDraftField().text.toString())
+        state.createConversation()
+        assertNull(state.conversationPaneState.selectedConversationId)
+        assertEquals(item.id, state.conversationPaneState.historyConversations.single().id)
     }
 
     @Test
-    fun deletingLastExplicitConversationReturnsToAnUnstoredPlaceholder() = withNavigationState { state ->
+    fun firstAttachmentOnlySendRequiresSupportAndPublishesOneMessage() = withNavigationState { state ->
+        setSendModel(state)
         state.createConversation()
+        val attachment = AgentFileReference("draft.txt", "/tmp/draft.txt", AgentFileReferenceKind.File)
+        invokeState(state, "updateCurrentConversation", state.homeState.copy(
+            pendingFileReferences = listOf(PendingFileReferenceUi("file-1", attachment))))
+        val prefs = requireNotNull(Prefs.localAgentPreferences())
+        prefs.edit().putBoolean(Prefs.Keys.AGENT_TERMINAL_TOOLS, false).commit()
+        state.sendCurrentMessage("  ")
+        assertNull(state.conversationPaneState.selectedConversationId)
+        assertTrue(state.conversationPaneState.historyConversations.isEmpty())
+        state.createConversation()
+        assertEquals(attachment, state.homeState.pendingFileReferences.single().reference)
+        prefs.edit().putBoolean(Prefs.Keys.AGENT_TERMINAL_TOOLS, true).commit()
+        state.sendCurrentMessage("")
+        assertEquals(state.conversationPaneState.historyConversations.single().id, state.conversationPaneState.selectedConversationId)
+        val sent = state.homeState.messages.filterIsInstance<UserMessageUi>().single()
+        assertEquals(listOf(attachment), AgentFileReferencePromptCodec.parse(sent.content).references)
+        assertTrue(state.homeState.pendingFileReferences.isEmpty())
+    }
+
+    @Test
+    fun deletingLastVisibleConversationReturnsToTheUnboundDraft() = withNavigationState { state ->
+        setSendModel(state)
+        state.sendCurrentMessage("first task")
         val id = requireNotNull(state.conversationPaneState.selectedConversationId)
+        state.createConversation()
+        state.currentDraftField().setTextAndPlaceCursorAtEnd("unbound work in progress")
+        state.selectConversation(id)
         state.deleteConversation(id)
         assertNull(state.conversationPaneState.selectedConversationId)
-        assertTrue(state.conversationPaneState.conversations.isEmpty())
+        assertTrue(state.conversationPaneState.historyConversations.isEmpty())
         assertTrue(state.homeState.messages.isEmpty())
-    }
-
-    @Test
-    fun explicitNewConversationDoesNotStealTheStartupDraft() = withNavigationState { state ->
-        state.currentDraftField().setTextAndPlaceCursorAtEnd("startup draft")
-        state.createConversation()
-        val id = requireNotNull(state.conversationPaneState.selectedConversationId)
-        assertEquals("", state.currentDraftField().text.toString())
-        state.deleteConversation(id)
-        assertEquals("startup draft", state.currentDraftField().text.toString())
+        assertEquals("unbound work in progress", state.currentDraftField().text.toString())
     }
 
     @Test
@@ -650,12 +693,85 @@ class AgentConversationStoreTest {
         }
     }
 
-    private fun withNavigationState(block: (AgentAppState) -> Unit) {
+    @Test
+    fun onlyLegacySystemPlaceholdersAreHiddenAndTheySurviveAStoreRoundTrip() {
+        fun id(n: Int) = "conv-00000000-0000-4000-8000-${n.toString().padStart(12, '0')}"
+        val ghost = id(1)
+        val renamed = id(2)
+        val imported = id(3)
+        val compacted = id(4)
+        val archived = id(5)
+        val withDraft = id(6)
+        val content = id(7)
+        val empty = emptyNavigationState()
+        val records = mapOf(
+            ghost to empty,
+            renamed to empty,
+            imported to empty,
+            compacted to empty.copy(history = listOf(AgentModelClient.ConversationMessage("system", "compact summary"))),
+            archived to empty,
+            withDraft to empty,
+            content to empty.copy(messages = listOf(UserMessageUi("user-only-attachment", "", images = listOf("data:image/png;base64,AA==")))),
+        )
+        val titles = mapOf(renamed to "新对话")
+        val timestamps = records.keys.associateWith { 1L }
+        runBlocking { AgentConversationStore.save(context, ghost, records, titles, timestamps) }
+        val transcripts = File(context.filesDir, "conversation-history").apply { mkdirs() }
+        // Reproduce the eager-create writer from before this change, but not for the empty import.
+        listOf(ghost, renamed, archived, withDraft, content).forEach { File(transcripts, "$it.json").writeText("[]") }
+        val archive = AgentCompactionArchive(context.filesDir, archived)
+        archive.save(listOf(AgentModelClient.ConversationMessage("user", "archived original")))
+
+        val draftText = "legacy conversation draft"
+        withNavigationState(drafts = mapOf(withDraft to draftText)) { state ->
+            val visible = records.keys - ghost
+            assertEquals(visible, state.conversationPaneState.conversations.map { it.id }.toSet())
+            assertEquals(visible, state.conversationPaneState.historyConversations.map { it.id }.toSet())
+            assertTrue(visible.contains(requireNotNull(state.conversationPaneState.selectedConversationId)))
+            assertEquals("新对话", state.conversationPaneState.historyConversations.single { it.id == renamed }.title)
+            assertEquals(draftText, ConversationDrafts.preferences(context).getString("conversation:$withDraft", null))
+        }
+        val stored = AgentConversationStore.load(context)
+        assertEquals(setOf(ghost), stored.legacyEmptyPlaceholderIds)
+        assertEquals(records.keys, stored.conversationsById.keys)
+        runBlocking {
+            AgentConversationStore.save(context, imported, stored.conversationsById, stored.titles, stored.updatedAt)
+        }
+        EtaDatabase.closeForTests()
+        val reopened = AgentConversationStore.load(context)
+        assertEquals(setOf(ghost), reopened.legacyEmptyPlaceholderIds)
+        assertEquals(records.keys, reopened.conversationsById.keys)
+        assertEquals(imported, reopened.selectedConversationId)
+        assertEquals("[]", File(transcripts, "$ghost.json").readText())
+        assertFalse(File(transcripts, "$imported.json").exists())
+        assertTrue(archive.hasLocalArchive())
+    }
+
+    private fun emptyNavigationState() = AgentChatHomeUiState(
+        messages = emptyList(), history = emptyList(), input = "", isStreaming = false, thinkingEnabled = false,
+    )
+
+    private fun setSendModel(state: AgentAppState) {
+        val model = Model("navigation-model", "deepseek-chat", "Navigation model")
+        val provider = OpenAiCompatibleProviderSetting("navigation-provider", "Navigation provider",
+            "https://example.invalid", models = listOf(model))
+        invokeState(state, "updateSelectionProviders", listOf(provider))
+        state.selectModel(model.id, provider.id)
+        assertEquals(model.id, state.modelPickerState.selectedModel?.id)
+    }
+
+    private fun invokeState(state: AgentAppState, method: String, vararg args: Any?) {
+        state.javaClass.declaredMethods.single { it.name == method && it.parameterCount == args.size }
+            .apply { isAccessible = true }.invoke(state, *args)
+    }
+
+    private fun withNavigationState(drafts: Map<String, String> = emptyMap(), block: (AgentAppState) -> Unit) {
         Prefs.initLocal(context)
         Prefs.localAgentPreferences()?.edit()?.clear()?.commit()
-        context.getSharedPreferences("conversation_input_drafts", Context.MODE_PRIVATE).edit().clear().commit()
-        // These tests exercise synchronous navigation, not asynchronous persistence/runtime jobs.
-        // The separate Store round-trip test covers empty conversation persistence.
+        ConversationDrafts.preferences(context).edit().clear().apply {
+            for ((id, text) in drafts) putString("conversation:$id", text)
+        }.commit()
+        // The stopped scope isolates the synchronous state transitions from Runtime and the save queue.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { it.cancel() }
         try { block(AgentAppState(context, scope)) }
         finally { scope.cancel() }

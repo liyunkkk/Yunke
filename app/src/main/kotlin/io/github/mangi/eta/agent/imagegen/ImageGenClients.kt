@@ -433,10 +433,11 @@ internal object ImageGenClient {
         imageDownloadClient: OkHttpClient,
         budget: OutputBudget,
     ): List<ImageGenOutputImage> {
+        val cleanBaseUrl = ImageGenModelFetcher.stripImageEndpointSuffix(config.baseUrl)
         val httpReq = if (request.referenceImages.isEmpty()) {
             val body = buildOpenAiGenerationsBody(config, request)
             Request.Builder()
-                .url(ProviderUrls.openAiImagesGenerationsUrl(config.baseUrl))
+                .url(ProviderUrls.openAiImagesGenerationsUrl(cleanBaseUrl))
                 .applyCustomHeaders(config)
                 .header("Authorization", "Bearer ${config.apiKey}")
                 .header("Content-Type", "application/json")
@@ -445,7 +446,7 @@ internal object ImageGenClient {
         } else {
             val multipart = buildOpenAiEditsMultipart(config, request)
             Request.Builder()
-                .url(ProviderUrls.openAiImagesEditsUrl(config.baseUrl))
+                .url(ProviderUrls.openAiImagesEditsUrl(cleanBaseUrl))
                 .applyCustomHeaders(config)
                 .header("Authorization", "Bearer ${config.apiKey}")
                 .post(multipart)

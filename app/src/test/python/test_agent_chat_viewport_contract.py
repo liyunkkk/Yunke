@@ -151,17 +151,38 @@ class AgentChatViewportContractTest(unittest.TestCase):
         )
         self.assertIn("TurnTickRail", self.source)
 
-    def test_turn_rail_only_follows_user_scroll(self):
-        # 可见性只认 keepBottomAnchored（用户滑离底部），不再把「不在底部」算进来，
-        # 否则加图片撑高输入栏 / 弹输入法压小视口时都会把刻度轨唤出来。
-        self.assertIn("val railActive = !anchored", self.source)
-        self.assertNotIn("userScrolling || !atBottom", self.source)
+    def test_turn_handle_visibility_only_follows_leaving_bottom_anchor(self):
+        # 保留旧导航入口的可见性：跟随用户离开底部，不靠键盘或输入框改变视口来唤出。
+        gate = re.search(r"onOpenTickOutline\s*=\s*openTickOutline\.takeIf\s*\{([^}]+)\}", self.source)
+        self.assertIsNotNone(gate)
+        self.assertIn("!keepBottomAnchored", gate.group(1))
+        self.assertNotRegex(gate.group(1), r"viewport|scrollState|atBottom|[Ii]nset")
+        self.assertNotIn("tickRailExpanded", self.source)
 
     def test_composer_surround_is_transparent(self):
         bar_start = self.source.index("private fun AgentChatBottomBar(")
         bar = self.source[bar_start:bar_start + 4000]
         self.assertNotIn("colorScheme.surface)", bar.split("AgentChatInputBar(", 1)[0])
         self.assertNotIn("textureBlur", self.source)
+
+    def test_voice_panel_samples_only_the_sibling_content(self):
+        # The child VoiceReplyCard/VoiceControlCapsule sample this backdrop. Recording
+        # their Scaffold ancestor creates a cycle in the Android RenderNode tree.
+        scaffold_start = self.source.index("internal fun AgentChatScaffold(")
+        scaffold = self.source[scaffold_start:self.source.index("private data class TurnFollowState", scaffold_start)]
+        self.assertNotRegex(scaffold, r"\.layerBackdrop\s*\(")
+        self.assertIn("val chatContentBackdrop = voiceGlassBackdrop ?: streamingJumpBackdrop", scaffold)
+        self.assertEqual(list(calls(scaffold, "captureGlassBackdrop")), ["chatContentBackdrop"])
+        capture = scaffold.index(".captureGlassBackdrop(chatContentBackdrop)")
+        box = scaffold.rindex("Box(", 0, capture)
+        args_end = balanced_end(scaffold, scaffold.index("(", box), "(", ")")
+        block_start = scaffold.index("{", args_end)
+        content = scaffold[block_start + 1:balanced_end(scaffold, block_start, "{", "}")]
+        self.assertIn("AgentConversationMessages(", content)
+        self.assertIn("EmptyChatState(", content)
+        for consumer in ("AgentChatBottomBar", "StreamingJumpToBottomPill", "VoiceReplyCard", "VoiceControlCapsule"):
+            self.assertFalse(list(calls(content, consumer)), f"Capture must exclude {consumer}")
+        self.assertRegex(scaffold, r"voiceGlassBackdrop\s*=\s*voiceGlassBackdrop\b")
 
     def test_idle_reanchoring_observes_applied_geometry_and_respects_scroll_owners(self):
         anchor_call = self.messages.index("AnchorChatTailOnViewportChange(")

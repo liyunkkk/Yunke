@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components
 
+import android.Manifest
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -7,7 +8,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextRange
@@ -15,15 +18,21 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.voice.VoiceEntryMode
+import io.github.mangi.eta.agent.voice.VoiceModePhase
+import io.github.mangi.eta.agent.voice.VoiceModeState
+import io.github.mangi.eta.agent.voice.doubao.DoubaoVoiceConfig
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppFileLogger
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.ui.app.LocalBlurEnabled
 import io.github.mangi.eta.ui.model.*
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -53,6 +62,10 @@ class AgentChatComposerProductionRegressionTest {
     private val fontScale = mutableStateOf(1f)
     private val streaming = mutableStateOf(false)
     private val paused = mutableStateOf(false)
+    private val voice = mutableStateOf(VoiceModeState())
+    private val blur = mutableStateOf(true)
+    private val voiceStarts = mutableListOf<VoiceEntryMode>()
+    private var focusRef: FocusManager? = null
     private val callback = mutableStateOf<(String) -> Unit>({ calls += "old:$it" })
     private val calls = mutableListOf<String>()
     private var appliedHistory = ""
@@ -77,6 +90,8 @@ class AgentChatComposerProductionRegressionTest {
     @Test fun unrelatedHistorySkipsRealInputAndReenablingBudgetUsesLatestHistory() {
         show()
         compose.waitForIdle()
+        // 双态输入现在由焦点决定展开；发送键位于展开态，先聚焦再断言/发送。
+        focusComposer()
         val originalText = draft.text.toString()
         val originalSelection = draft.selection
         Assert.assertTrue(takeCount() > 0) // probe is live, not a constant-zero false positive
@@ -117,6 +132,7 @@ class AgentChatComposerProductionRegressionTest {
 
     @Test fun callbacksDraftAndRequiredVisualStateStayLiveAcrossHistoryChanges() {
         show(); compose.waitForIdle(); clearCount()
+        focusComposer()
         compose.runOnIdle {
             callback.value = { calls += "new:$it" }
             dark.value = true; width.value = 300.dp; fontScale.value = 1.15f
@@ -127,10 +143,12 @@ class AgentChatComposerProductionRegressionTest {
         compose.waitForIdle()
         compose.runOnIdle { draft.edit { replace(0, length, "latest🙂"); selection = TextRange(1, 3) } }
         compose.waitForIdle()
+        // 选区在发送前保持业务设置值；发送后清焦点会由 Compose 折叠光标，但草稿对象不能丢。
+        compose.runOnIdle { Assert.assertEquals(TextRange(1, 3), draft.selection) }
         clickSend()
         compose.runOnIdle {
             Assert.assertEquals(listOf("new:latest🙂"), calls)
-            Assert.assertEquals(TextRange(1, 3), draft.selection)
+            Assert.assertEquals("latest🙂", draft.text.toString())
             draft.edit { replace(0, length, ""); selection = TextRange.Zero }
             streaming.value = true
         }
@@ -145,6 +163,57 @@ class AgentChatComposerProductionRegressionTest {
         compose.runOnIdle { Assert.assertEquals("continue", calls.last()) }
     }
 
+    @Test fun composerExpandsOnFocusAndCollapsesOnBlurKeepingDraftText() {
+        show(); compose.waitForIdle()
+        val collapsedHeight = inputContainerHeight()
+        Assert.assertEquals("draft🙂", draft.text.toString())
+
+        compose.onNodeWithTag("agent-chat-input-field", useUnmergedTree = true).requestFocus()
+        compose.waitForIdle()
+        val expandedHeight = inputContainerHeight()
+        Assert.assertTrue(
+            "focus must expand the composer: collapsed=$collapsedHeight expanded=$expandedHeight",
+            expandedHeight > collapsedHeight,
+        )
+
+        compose.runOnIdle { focusRef?.clearFocus(force = true) }
+        compose.waitForIdle()
+        Assert.assertEquals(
+            "losing focus must collapse the composer back to the single-line capsule",
+            collapsedHeight,
+            inputContainerHeight(),
+        )
+        Assert.assertEquals("draft must survive blur", "draft🙂", draft.text.toString())
+    }
+
+    @Test fun voiceButtonOpensDrawsAndClosesThePanelWithBlurEnabledOrDisabled() {
+        val application = RuntimeEnvironment.getApplication()
+        shadowOf(application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        DoubaoVoiceConfig.save(application, DoubaoVoiceConfig.Config(
+            inputEnabled = false, conversationEnabled = true, duplexEnabled = false,
+        ))
+        draft.edit { replace(0, length, ""); selection = TextRange.Zero }
+        show()
+        for (enabled in listOf(true, false)) {
+            compose.runOnIdle { blur.value = enabled }
+            compose.onNodeWithContentDescription(text(R.string.voice_mode_universal))
+                .performTouchInput { click() }
+            compose.onNodeWithText("本轮语音样例").assertIsDisplayed()
+            Assert.assertTrue(compose.onRoot().captureToImage().width > 0)
+            compose.onNodeWithContentDescription("暂停语音").performClick()
+            compose.onNodeWithText("本轮语音样例").assertDoesNotExist()
+        }
+        compose.runOnIdle { Assert.assertEquals(listOf(VoiceEntryMode.UNIVERSAL, VoiceEntryMode.UNIVERSAL), voiceStarts) }
+    }
+
+    private fun inputContainerHeight(): Int =
+        compose.onNodeWithTag("agent-chat-input-container", useUnmergedTree = true).fetchSemanticsNode().size.height
+
+    private fun focusComposer() {
+        compose.onNodeWithTag("agent-chat-input-field", useUnmergedTree = true).requestFocus()
+        compose.waitForIdle()
+    }
+
     private fun takeCount(): Long {
         var count = -1L
         compose.runOnIdle { count = session.snapshot(false).stats["chat.input.compose"]?.count ?: 0L }
@@ -156,7 +225,12 @@ class AgentChatComposerProductionRegressionTest {
 
     private fun show() = compose.setContent {
         MiuixTheme(colors = if (dark.value) darkColorScheme() else lightColorScheme()) {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale.value)) {
+            val testFocusManager = LocalFocusManager.current
+            SideEffect { focusRef = testFocusManager }
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, fontScale.value),
+                LocalBlurEnabled provides blur.value,
+            ) {
                 val currentHistory = history.value
                 SideEffect { appliedHistory = currentHistory.lastOrNull()?.content.orEmpty() }
                 Box(Modifier.width(width.value)) {
@@ -166,6 +240,12 @@ class AgentChatComposerProductionRegressionTest {
                         modelPickerState = model, history = currentHistory,
                         measuredContextTokens = measured.value, autoCompressEnabled = auto.value,
                         isStreaming = streaming.value, isPaused = paused.value,
+                        voiceState = voice.value,
+                        onStartVoiceMode = { mode ->
+                            voiceStarts += mode
+                            voice.value = VoiceModeState(mode, VoiceModePhase.Listening, transcript = "本轮语音样例")
+                        },
+                        onStopVoiceMode = { voice.value = VoiceModeState() },
                         reasoningEffort = ReasoningEffort.MEDIUM, availableReasoningEfforts = emptyList(),
                         pendingImages = emptyList(), pendingFileReferences = emptyList(), conversationMentions = mentions, messageEdit = null,
                         showEmptySuggestions = false, keepBottomAnchored = true, onBottomAnchorChanged = {},

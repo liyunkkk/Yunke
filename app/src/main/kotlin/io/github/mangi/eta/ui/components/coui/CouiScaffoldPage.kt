@@ -104,6 +104,9 @@ import com.itos.coui.topappbar.CouiCollapsingAppBarDefaults
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.app.LocalTintedSurfacePalette
+import io.github.mangi.eta.ui.app.TintedPageBackdrop
+import io.github.mangi.eta.ui.app.drawTintedBackdrop
 import io.github.mangi.eta.ui.layout.WidePageContent
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import kotlin.math.roundToInt
@@ -227,13 +230,14 @@ internal fun CouiFastScaffold(
     containerColor: Color = CouiTheme.colorScheme.background,
     windowInsets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
     floatingActionButton: (@Composable BoxScope.() -> Unit)? = null,
+    pageBackdrop: TintedPageBackdrop? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val remainingInsets = remember(windowInsets) { MutableWindowInsets(windowInsets) }
     val contentPadding = remember { FastScaffoldPadding() }
-    val body: @Composable () -> Unit = remember(content, containerColor) {
+    val body: @Composable () -> Unit = remember(content, containerColor, pageBackdrop) {
         {
-            Box(Modifier.fillMaxSize().background(containerColor)) {
+            Box(Modifier.fillMaxSize().background(containerColor).drawTintedBackdrop(pageBackdrop)) {
                 content(contentPadding)
             }
         }
@@ -285,7 +289,35 @@ internal fun CouiFastScaffold(
 }
 
 /**
- * 轻量 COUI 紧凑顶栏：纯 HWUI 渐隐底色（无 RuntimeShader 渐进模糊），保持 ColorOS 17 视觉比例与字号。
+ * 计算居中顶栏标题的可用宽度与水平起点：
+ * 优先按左右槽位较宽一侧做对称避让，让标题严格落在屏幕水平正中；
+ * 若分屏等极窄宽度下对称余量不足，则退回到左右槽位之间的居中区，避免标题被压没。
+ */
+internal fun computeCenteredTopBarTitleMaxWidth(
+    totalWidth: Int,
+    startInset: Int,
+    endInset: Int,
+): Int {
+    val available = (totalWidth - startInset - endInset).coerceAtLeast(0)
+    val symmetric = (totalWidth - 2 * maxOf(startInset, endInset)).coerceAtLeast(0)
+    return if (symmetric * 2 >= available) symmetric else available
+}
+
+internal fun computeCenteredTopBarTitleX(
+    totalWidth: Int,
+    startInset: Int,
+    endInset: Int,
+    measuredTitleWidth: Int,
+): Int {
+    val minX = startInset
+    val maxX = (totalWidth - endInset - measuredTitleWidth).coerceAtLeast(minX)
+    val screenCenterX = (totalWidth - measuredTitleWidth) / 2
+    return screenCenterX.coerceIn(minX, maxX)
+}
+
+/**
+ * 轻量 COUI 紧凑顶栏：保持 ColorOS 17 视觉比例与字号；
+ * 聊天首页可开启 [centerTitle] 并交由外层渐进毛玻璃容器绘制背景（[drawDefaultScrim] = false）。
  */
 @Composable
 internal fun CouiFastTopAppBar(
@@ -296,6 +328,8 @@ internal fun CouiFastTopAppBar(
     titleColor: Color = CouiPageDefaults.themeColors(dark).title,
     backgroundColor: Color = CouiPageDefaults.themeColors(dark).background,
     windowInsets: WindowInsets = CouiTopAppBarDefaults.windowInsets,
+    centerTitle: Boolean = false,
+    drawDefaultScrim: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     CouiFastTopAppBarLayout(
@@ -309,6 +343,8 @@ internal fun CouiFastTopAppBar(
         expandedHeight = CouiTopAppBarDefaults.height,
         collapsedHeight = CouiTopAppBarDefaults.height,
         collapsingState = null,
+        centerTitle = centerTitle,
+        drawDefaultScrim = drawDefaultScrim,
         modifier = modifier,
     )
 }
@@ -339,6 +375,8 @@ internal fun CouiFastLargeTopAppBar(
         expandedHeight = CouiTopAppBarDefaults.expandedHeight,
         collapsedHeight = CouiTopAppBarDefaults.collapsedHeight,
         collapsingState = collapsingState,
+        centerTitle = false,
+        drawDefaultScrim = true,
         modifier = modifier,
     )
 }
@@ -355,6 +393,8 @@ private fun CouiFastTopAppBarLayout(
     expandedHeight: Dp,
     collapsedHeight: Dp,
     collapsingState: CouiFastCollapsingState?,
+    centerTitle: Boolean,
+    drawDefaultScrim: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val large = expandedHeight > collapsedHeight
@@ -375,17 +415,23 @@ private fun CouiFastTopAppBarLayout(
         Layout(
             modifier = modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    val totalHeight = size.height + FastTopBarFadeExtension.toPx()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = scrimStops,
-                            startY = 0f,
-                            endY = totalHeight,
-                        ),
-                        size = Size(size.width, totalHeight),
-                    )
-                }
+                .then(
+                    if (drawDefaultScrim) {
+                        Modifier.drawBehind {
+                            val totalHeight = size.height + FastTopBarFadeExtension.toPx()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = scrimStops,
+                                    startY = 0f,
+                                    endY = totalHeight,
+                                ),
+                                size = Size(size.width, totalHeight),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .windowInsetsPadding(windowInsets),
             content = {
                 Box {
@@ -466,7 +512,16 @@ private fun CouiFastTopAppBarLayout(
             } else {
                 compactEnd.toFloat()
             }
-            val titleMaxWidth = ((width - start - end).coerceAtLeast(0f) / scale).roundToInt()
+            val useCenteredTitle = centerTitle && !large
+            val titleMaxWidth = if (useCenteredTitle) {
+                computeCenteredTopBarTitleMaxWidth(
+                    totalWidth = width,
+                    startInset = compactStart.roundToInt(),
+                    endInset = compactEnd,
+                )
+            } else {
+                ((width - start - end).coerceAtLeast(0f) / scale).roundToInt()
+            }
             val titleMaxHeight = (height / scale).roundToInt().coerceAtLeast(1)
             val titleNode = nodes[2].measure(Constraints(maxWidth = titleMaxWidth, maxHeight = titleMaxHeight))
             val titleOrigin = TransformOrigin(if (layoutDirection == LayoutDirection.Rtl) 1f else 0f, 0f)
@@ -485,8 +540,18 @@ private fun CouiFastTopAppBarLayout(
                 } else {
                     (height - titleNode.height) / 2f
                 }
+                val titleX = if (useCenteredTitle) {
+                    computeCenteredTopBarTitleX(
+                        totalWidth = width,
+                        startInset = compactStart.roundToInt(),
+                        endInset = compactEnd,
+                        measuredTitleWidth = titleNode.width,
+                    )
+                } else {
+                    start.roundToInt()
+                }
                 titleNode.placeRelativeWithLayer(
-                    x = start.roundToInt(),
+                    x = titleX,
                     y = (if (curvedTitle) {
                         titleY.coerceAtLeast(0f)
                     } else {
@@ -534,9 +599,10 @@ internal fun CouiTopAppBarSlotButton(
     // 统一采用纯 HWUI 圆形悬浮按钮 + COUI 按压回弹，避免 API 34+ 每次切页同步编译 3 个 AGSL RuntimeShader 导致掉帧。
     val source = remember { MutableInteractionSource() }
     val circleShape = androidx.compose.foundation.shape.CircleShape
-    val surfaceColor = if (dark) Color(0xFF2A2B2F) else Color.White
-    val borderColor = if (dark) Color(0x24FFFFFF) else Color(0x14000000)
-    val shadowTint = Color.Black.copy(alpha = if (dark) 0.30f else 0.10f)
+    val tinted = LocalTintedSurfacePalette.current
+    val surfaceColor = tinted?.topBarButtonBg ?: if (dark) Color(0xFF2A2B2F) else Color.White
+    val borderColor = tinted?.chromeHairline ?: if (dark) Color(0x24FFFFFF) else Color(0x14000000)
+    val shadowTint = (tinted?.chromeShadow ?: Color.Black).copy(alpha = if (dark) 0.30f else 0.10f)
     Box(
         modifier = modifier
             .size(48.dp)
@@ -681,12 +747,17 @@ internal fun CouiScaffoldPage(
     val navigation: @Composable () -> Unit = {
         CouiBackButton(onClick = onBack, dark = dark, colors = colors)
     }
+    val palette = LocalTintedSurfacePalette.current
+    val pageBg = palette?.pageBg ?: colors.background
+    val headerBg = palette?.backdrop?.top ?: pageBg
+    val titleColor = palette?.ink ?: colors.title
     CouiFastScaffold(
+        pageBackdrop = palette?.backdrop,
         modifier = modifier
             .fillMaxSize()
             .then(imePadding)
             .then(if (collapsingState != null) Modifier.nestedScroll(collapsingState.nestedScrollConnection) else Modifier),
-        containerColor = colors.background,
+        containerColor = pageBg,
         floatingActionButton = floatingAction,
         topBar = {
             if (useCompact) {
@@ -695,8 +766,8 @@ internal fun CouiScaffoldPage(
                     navigationIcon = navigation,
                     actions = actions,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = colors.background,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             } else {
                 CouiFastLargeTopAppBar(
@@ -705,8 +776,8 @@ internal fun CouiScaffoldPage(
                     actions = actions,
                     collapsingState = collapsingState,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = colors.background,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             }
         },
@@ -757,12 +828,17 @@ internal fun CouiLazyScaffoldPage(
     val navigation: @Composable () -> Unit = {
         CouiBackButton(onClick = onBack, dark = dark, colors = colors)
     }
+    val palette = LocalTintedSurfacePalette.current
+    val pageBg = palette?.pageBg ?: colors.background
+    val headerBg = palette?.backdrop?.top ?: pageBg
+    val titleColor = palette?.ink ?: colors.title
     CouiFastScaffold(
+        pageBackdrop = palette?.backdrop,
         modifier = modifier
             .fillMaxSize()
             .then(imePadding)
             .then(if (collapsingState != null) Modifier.nestedScroll(collapsingState.nestedScrollConnection) else Modifier),
-        containerColor = colors.background,
+        containerColor = pageBg,
         floatingActionButton = floatingAction,
         topBar = {
             if (useCompact) {
@@ -771,8 +847,8 @@ internal fun CouiLazyScaffoldPage(
                     navigationIcon = navigation,
                     actions = actions,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = colors.background,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             } else {
                 CouiFastLargeTopAppBar(
@@ -781,8 +857,8 @@ internal fun CouiLazyScaffoldPage(
                     actions = actions,
                     collapsingState = collapsingState,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = colors.background,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             }
         },
@@ -838,11 +914,16 @@ internal fun CouiScaffold(
     val navigation: @Composable () -> Unit = {
         CouiBackButton(onClick = onBack, dark = dark, colors = colors)
     }
+    val palette = LocalTintedSurfacePalette.current
+    val pageBg = palette?.pageBg ?: colors.background
+    val headerBg = palette?.backdrop?.top ?: pageBg
+    val titleColor = palette?.ink ?: colors.title
     CouiFastScaffold(
+        pageBackdrop = palette?.backdrop,
         modifier = modifier
             .fillMaxSize()
             .then(if (collapsingState != null) Modifier.nestedScroll(collapsingState.nestedScrollConnection) else Modifier),
-        containerColor = colors.background,
+        containerColor = pageBg,
         floatingActionButton = floatingAction,
         topBar = {
             if (useCompact) {
@@ -851,8 +932,8 @@ internal fun CouiScaffold(
                     navigationIcon = navigation,
                     actions = actions,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = colors.background,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             } else {
                 CouiFastLargeTopAppBar(
@@ -861,8 +942,8 @@ internal fun CouiScaffold(
                     actions = actions,
                     collapsingState = collapsingState,
                     dark = dark,
-                    titleColor = colors.title,
-                    backgroundColor = colors.background,
+                    titleColor = titleColor,
+                    backgroundColor = headerBg,
                 )
             }
         },

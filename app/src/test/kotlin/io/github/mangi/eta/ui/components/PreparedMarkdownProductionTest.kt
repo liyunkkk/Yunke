@@ -6,18 +6,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import org.junit.Assert.*
@@ -116,6 +123,79 @@ class PreparedMarkdownProductionTest {
         assertSame(pending.document.blocks.first(), final.document.blocks.first())
         assertEquals(message.value.content, final.renderedSource)
         compose.onNodeWithText("New tail", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun answerTypographyAndListGutterStayFixedFromStreamToHistory() {
+        val heading = "排版示例"
+        val body = "普通正文 Plain text，**只强调这里**。命令 `proot-distro login ubuntu` 保持可读。"
+        val renderedBody = "普通正文 Plain text，只强调这里。命令 \u2009proot-distro login ubuntu\u2009 保持可读。"
+        val ninth = "第九项：普通正文继续阅读，自动换行后也应从同一列开始。"
+        val tenth = "第十项：续行继续对齐。"
+        val initial = "### $heading\n\n$body\n\n9. $ninth"
+        val full = "$initial\n10. $tenth"
+        val retained = StreamingMarkdownState()
+        val message = mutableStateOf(AgentMessageUi("answer-layout", initial, isStreaming = true))
+        val reopened = mutableStateOf(false)
+        compose.setContent {
+            MiuixTheme(colors = lightColorScheme()) {
+                Box(Modifier.width(260.dp).height(480.dp).testTag("prepared-host")) {
+                    key(reopened.value) {
+                        ChatMessageItem(
+                            message.value, remember { ChatMessageActions() }, false,
+                            retainedStreamingState = if (reopened.value) null else retained,
+                            showCopyAction = false,
+                            isPaused = message.value.isStreaming,
+                        )
+                    }
+                }
+            }
+        }
+        fun await(source: String, complete: Boolean) = awaitProductionState("answer layout", retained) {
+            val published = retained.documentState.snapshot
+            published != null && published.originalSource == source && published.isComplete == complete &&
+                retained.documentState.laidOutSnapshot === published
+        }
+        fun leftOf(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        fun lineEnds(layout: TextLayoutResult) = (0 until layout.lineCount).map { layout.getLineEnd(it) }
+
+        await(initial, complete = false)
+        val first = textLayout(renderedBody)
+        assertEquals(FontWeight.Normal, first.layoutInput.style.fontWeight)
+        assertEquals(16.sp, first.layoutInput.style.fontSize)
+        assertEquals(26.sp, first.layoutInput.style.lineHeight)
+        assertTrue(first.layoutInput.text.spanStyles.any { it.item.fontWeight == FontWeight.SemiBold })
+        val h3 = textLayout(heading)
+        assertEquals(FontWeight.SemiBold, h3.layoutInput.style.fontWeight)
+        assertEquals(16.5.sp, h3.layoutInput.style.fontSize)
+        val listStart = leftOf(ninth)
+        assertTrue(textLayout(ninth).lineCount > 1)
+
+        compose.runOnIdle { message.value = message.value.copy(content = full) }
+        await(full, complete = false)
+        assertEquals(listStart, leftOf(ninth), 0.5f)
+        assertEquals(listStart, leftOf(tenth), 0.5f)
+
+        compose.runOnIdle { message.value = message.value.copy(isStreaming = false) }
+        await(full, complete = true)
+        assertEquals(lineEnds(first), lineEnds(textLayout(renderedBody)))
+        assertEquals(listStart, leftOf(tenth), 0.5f)
+
+        compose.runOnIdle { reopened.value = true }
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(renderedBody, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val history = textLayout(renderedBody)
+        assertEquals(first.layoutInput.style, history.layoutInput.style)
+        assertEquals(lineEnds(first), lineEnds(history))
+        assertEquals(listStart, leftOf(ninth), 0.5f)
+        assertEquals(listStart, leftOf(tenth), 0.5f)
+    }
+
+    private fun textLayout(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
     }
 
     private fun awaitProductionState(
