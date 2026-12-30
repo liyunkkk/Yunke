@@ -16,6 +16,11 @@ class SettingsTest {
     }
 
     @Test
+    fun overlayDockIsEnabledByDefault() {
+        assertEquals(true, Settings().overlayDockEnabled)
+    }
+
+    @Test
     fun errorReconnectStaysOffByDefault() {
         assertEquals(ErrorReconnectPolicy.NONE, Settings().errorReconnectPolicy)
     }

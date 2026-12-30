@@ -146,18 +146,18 @@ internal object AgentToolRequirements {
                 properties?.getJSONObject("environment")?.put("description",
                     "android 使用普通 Android Shell；linux 使用用户选择的发行版和免 Root 后端。默认 android。")
                 properties?.getJSONObject("cwd")?.put("description",
-                    "工作目录。Android 默认使用 YUNKe 私有工作区，Linux 默认 /workspace。")
+                    "工作目录。省略或相对时锚定当前会话绑定的项目目录（Android 项目目录不在普通身份可访问范围时回退 YUNKe 私有工作区）；无项目时 Android 默认 YUNKe 私有工作区，Linux 默认 /workspace。")
             }
             "run_command" -> {
                 function.put("description",
                     "通过普通 Android Shell 执行单次非交互命令，以 App UID 运行；只能访问当前应用有权访问的资源。" +
                         "不会进入 Linux 环境，Linux 命令使用 terminal(environment=linux)。")
-                properties?.getJSONObject("cwd")?.put("description", "工作目录，默认使用 YUNKe 私有工作区。")
+                properties?.getJSONObject("cwd")?.put("description", "工作目录；省略或相对时锚定项目目录（不可访问时回退私有工作区），无项目时默认 YUNKe 私有工作区。")
             }
             "list_directory" -> {
-                function.put("description", "列出当前应用有权访问的目录，默认使用 YUNKe 私有工作区。")
+                function.put("description", "列出当前应用有权访问的目录；省略路径时使用项目目录（不可访问时回退私有工作区），无项目时使用 YUNKe 私有工作区。")
                 properties?.optJSONObject("path")?.apply {
-                    put("description", "目录路径；未提供时使用 YUNKe 私有工作区。")
+                    put("description", "目录路径；未提供时使用项目目录（不可访问时回退私有工作区），无项目时使用 YUNKe 私有工作区。")
                     remove("default")
                 }
             }

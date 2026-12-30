@@ -46,6 +46,14 @@ internal object RuntimeConfigRepository {
         SettingsDataStore.setStartupConversationMode(mode)
     }
 
+    fun overlayDockEnabledFlow() = SettingsDataStore.overlayDockEnabledFlow()
+
+    suspend fun overlayDockEnabled(): Boolean = SettingsDataStore.overlayDockEnabled()
+
+    suspend fun setOverlayDockEnabled(enabled: Boolean) {
+        SettingsDataStore.setOverlayDockEnabled(enabled)
+    }
+
     fun selectedModelIdFlow() = SettingsDataStore.selectedModelIdFlow()
     fun selectedTranslationProviderIdFlow() = SettingsDataStore.selectedTranslationProviderIdFlow()
     fun selectedTranslationModelIdFlow() = SettingsDataStore.selectedTranslationModelIdFlow()

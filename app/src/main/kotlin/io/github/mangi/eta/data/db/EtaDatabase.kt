@@ -30,8 +30,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ScheduledTaskRunEntity::class,
         MindPulseWatermarkEntity::class,
         MindTombstoneEntity::class,
+        ProjectEntity::class,
     ],
-    version = 40,
+    version = 41,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -44,6 +45,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun conversationTodoDao(): ConversationTodoDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
     abstract fun mindPulseDao(): MindPulseDao
+    abstract fun projectDao(): ProjectDao
 
     companion object {
         @Volatile
@@ -91,6 +93,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_37_38,
                         MIGRATION_38_39,
                         MIGRATION_39_40,
+                        MIGRATION_40_41,
                     )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
@@ -395,6 +398,31 @@ internal abstract class EtaDatabase : RoomDatabase() {
             database.execSQL(
                 "CREATE INDEX IF NOT EXISTS index_mind_tombstones_assistant_id_expires_at " +
                     "ON mind_tombstones (assistant_id, expires_at)"
+            )
+        }
+
+        /**
+         * 项目分组（上游 c092c8f0，我方顺延为 40→41）：新增 projects 表，
+         * conversations 加可空 project_id 与索引。全部幂等：重复执行不报错、不丢数据。
+         * project_id 无外键，删除项目时由 ProjectDao.deleteAndDetach 显式解绑会话。
+         */
+        internal val MIGRATION_40_41 = Migration(40, 41) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS projects (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, " +
+                    "instructions TEXT NOT NULL, " +
+                    "working_dir_kind TEXT NOT NULL DEFAULT 'none', " +
+                    "working_dir_path TEXT, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            if (!tableHasColumn(database, "conversations", "project_id")) {
+                database.execSQL("ALTER TABLE conversations ADD COLUMN project_id TEXT")
+            }
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_conversations_project_id " +
+                    "ON conversations (project_id)"
             )
         }
 

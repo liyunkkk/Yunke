@@ -49,6 +49,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
@@ -78,6 +82,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -117,6 +122,9 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.theme.CouiTheme
 import androidx.compose.material3.HorizontalDivider
 import io.github.mangi.eta.ui.model.ConversationFolderUi
+import io.github.mangi.eta.ui.model.ProjectSummaryUi
+import io.github.mangi.eta.ui.model.historyOnlyConversations
+import io.github.mangi.eta.ui.model.projectConversationGroups
 import io.github.mangi.eta.ui.model.searchResults
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.haptics.TouchHaptics
@@ -188,6 +196,14 @@ fun ConversationSidePaneScaffold(
     onCreateFolder: (String) -> Unit = {},
     onRenameFolder: (String, String) -> Unit = { _, _ -> },
     onDeleteFolder: (String) -> Unit = {},
+    onCreateProject: () -> Unit = {},
+    onProjectNewConversation: (String) -> Unit = {},
+    onProjectEdit: (String) -> Unit = {},
+    onProjectDelete: (String) -> Unit = {},
+    onOpenProjectWorkspaceFiles: () -> Unit = {},
+    onOpenProjectTerminal: () -> Unit = {},
+    onMoveConversationToProject: (ConversationSummaryUi) -> Unit = {},
+    onRemoveConversationFromProject: (ConversationSummaryUi) -> Unit = {},
     selectedAssistantId: String = "",
     onSelectAssistant: (String) -> Unit,
     onEditAssistant: (String) -> Unit,
@@ -322,6 +338,14 @@ fun ConversationSidePaneScaffold(
                     onCreateFolder = onCreateFolder,
                     onRenameFolder = onRenameFolder,
                     onDeleteFolder = onDeleteFolder,
+                    onCreateProject = onCreateProject,
+                    onProjectNewConversation = onProjectNewConversation,
+                    onProjectEdit = onProjectEdit,
+                    onProjectDelete = onProjectDelete,
+                    onOpenProjectWorkspaceFiles = onOpenProjectWorkspaceFiles,
+                    onOpenProjectTerminal = onOpenProjectTerminal,
+                    onMoveConversationToProject = onMoveConversationToProject,
+                    onRemoveConversationFromProject = onRemoveConversationFromProject,
                     selectedAssistantId = selectedAssistantId,
                     onSelectAssistant = onSelectAssistant,
                     onEditAssistant = { id -> launchAfterDrawerClosed { onEditAssistant(id) } },
@@ -362,6 +386,14 @@ private fun ConversationPanePanel(
     onCreateFolder: (String) -> Unit = {},
     onRenameFolder: (String, String) -> Unit = { _, _ -> },
     onDeleteFolder: (String) -> Unit = {},
+    onCreateProject: () -> Unit = {},
+    onProjectNewConversation: (String) -> Unit = {},
+    onProjectEdit: (String) -> Unit = {},
+    onProjectDelete: (String) -> Unit = {},
+    onOpenProjectWorkspaceFiles: () -> Unit = {},
+    onOpenProjectTerminal: () -> Unit = {},
+    onMoveConversationToProject: (ConversationSummaryUi) -> Unit = {},
+    onRemoveConversationFromProject: (ConversationSummaryUi) -> Unit = {},
     selectedAssistantId: String = "",
     onSelectAssistant: (String) -> Unit,
     onEditAssistant: (String) -> Unit,
@@ -375,10 +407,25 @@ private fun ConversationPanePanel(
     modifier: Modifier = Modifier,
 ) {
     val query = state.searchQuery.trim()
-    val visibleConversations = remember(state.conversations, query) {
+    val isSearching = query.isNotBlank()
+    val visibleConversations = remember(state, query) {
         state.searchResults()
     }
-    val groups = remember(visibleConversations) { visibleConversations.groupForDrawer() }
+    // 共存呈现：搜索时扁平化（项目对话带徽标混排）；非搜索时项目树分区在上，
+    // 历史区在 folder 过滤内只放未归属项目的对话，文件夹 chip 语义不变。
+    val projectGroups = remember(state) { state.projectConversationGroups() }
+    val historyConversations = remember(state) { state.historyOnlyConversations() }
+    val groups = remember(visibleConversations, historyConversations, isSearching) {
+        (if (isSearching) visibleConversations else historyConversations).groupForDrawer()
+    }
+    var expandedProjectIds by rememberSaveable {
+        mutableStateOf(listOfNotNull(state.activeProjectId))
+    }
+    var showAllProjectIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(state.activeProjectId) {
+        val activeId = state.activeProjectId ?: return@LaunchedEffect
+        if (activeId !in expandedProjectIds) expandedProjectIds = expandedProjectIds + activeId
+    }
     val profiles by AssistantRepository.profiles.collectAsState()
     val repositoryActiveId by AssistantRepository.activeId.collectAsState()
     val activeId = selectedAssistantId.ifBlank { repositoryActiveId }
@@ -448,9 +495,110 @@ private fun ConversationPanePanel(
                 verticalArrangement = Arrangement.spacedBy(DrawerMetrics.RowGap),
                 overscrollEffect = null,
             ) {
-                if (visibleConversations.isEmpty()) {
-                    item(contentType = "drawer-empty") {
-                        EmptyConversations(isSearching = query.isNotBlank())
+                if (!isSearching) {
+                    item(key = "drawer-projects-header", contentType = "drawer-section") {
+                        ProjectSectionHeader(onCreateProject = onCreateProject)
+                    }
+                    projectGroups.forEach { (project, projectConversations) ->
+                        val expanded = project.id in expandedProjectIds
+                        item(key = "project-${project.id}", contentType = "drawer-project") {
+                            ProjectTreeRow(
+                                project = project,
+                                expanded = expanded,
+                                active = project.id == state.activeProjectId,
+                                onToggle = {
+                                    expandedProjectIds = if (expanded) {
+                                        expandedProjectIds - project.id
+                                    } else {
+                                        expandedProjectIds + project.id
+                                    }
+                                },
+                                onNewConversation = {
+                                    if (!expanded) expandedProjectIds = expandedProjectIds + project.id
+                                    onProjectNewConversation(project.id)
+                                },
+                                onEdit = { onProjectEdit(project.id) },
+                                onDelete = { onProjectDelete(project.id) },
+                                onOpenWorkspaceFiles = onOpenProjectWorkspaceFiles,
+                                onOpenTerminal = onOpenProjectTerminal,
+                            )
+                        }
+                        if (expanded) {
+                            val showAll = project.id in showAllProjectIds
+                            val shown = if (showAll) {
+                                projectConversations
+                            } else {
+                                projectConversations.take(PROJECT_PREVIEW_LIMIT)
+                            }
+                            if (shown.isEmpty()) {
+                                item(
+                                    key = "project-empty-${project.id}",
+                                    contentType = "drawer-project-empty",
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.project_empty_chats),
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        modifier = Modifier.padding(
+                                            start = DrawerMetrics.RowHorizontalPadding + 22.dp,
+                                            top = 4.dp,
+                                            bottom = 6.dp,
+                                        ),
+                                    )
+                                }
+                            }
+                            items(
+                                items = shown,
+                                key = { "project-chat-${it.id}" },
+                                contentType = { "drawer-conversation" },
+                            ) { conversation ->
+                                Box(modifier = Modifier.padding(start = 22.dp)) {
+                                    ConversationTextRow(
+                                        conversation = conversation,
+                                        selected = conversation.id == state.selectedConversationId,
+                                        onClick = { onConversationSelected(conversation.id) },
+                                        onRename = { onConversationRename(conversation) },
+                                        onDelete = { onConversationDelete(conversation) },
+                                        onMoveToFolder = { onMoveConversationToFolder(conversation) },
+                                        onMoveToProject = { onMoveConversationToProject(conversation) },
+                                        onRemoveFromProject = {
+                                            onRemoveConversationFromProject(conversation)
+                                        },
+                                        onTogglePin = { onConversationTogglePin(conversation) },
+                                        onExportMarkdown = { onConversationExportMarkdown(conversation) },
+                                        onExport = { onConversationExport(conversation) },
+                                    )
+                                }
+                            }
+                            if (projectConversations.size > PROJECT_PREVIEW_LIMIT) {
+                                item(
+                                    key = "project-more-${project.id}",
+                                    contentType = "drawer-project-more",
+                                ) {
+                                    ProjectShowMoreRow(
+                                        hiddenCount = projectConversations.size - PROJECT_PREVIEW_LIMIT,
+                                        showAll = showAll,
+                                        onClick = {
+                                            showAllProjectIds = if (showAll) {
+                                                showAllProjectIds - project.id
+                                            } else {
+                                                showAllProjectIds + project.id
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "drawer-create-project", contentType = "drawer-project-create") {
+                        CreateProjectRow(onClick = onCreateProject)
+                    }
+                }
+                if (groups.isEmpty()) {
+                    if (isSearching || projectGroups.isEmpty()) {
+                        item(contentType = "drawer-empty") {
+                            EmptyConversations(isSearching = isSearching)
+                        }
                     }
                 } else {
                     groups.forEach { group ->
@@ -465,10 +613,15 @@ private fun ConversationPanePanel(
                             ConversationTextRow(
                                 conversation = conversation,
                                 selected = conversation.id == state.selectedConversationId,
+                                showProjectBadge = isSearching,
                                 onClick = { onConversationSelected(conversation.id) },
                                 onRename = { onConversationRename(conversation) },
                                 onDelete = { onConversationDelete(conversation) },
                                 onMoveToFolder = { onMoveConversationToFolder(conversation) },
+                                onMoveToProject = { onMoveConversationToProject(conversation) },
+                                onRemoveFromProject = {
+                                    onRemoveConversationFromProject(conversation)
+                                },
                                 onTogglePin = { onConversationTogglePin(conversation) },
                                 onExportMarkdown = { onConversationExportMarkdown(conversation) },
                                 onExport = { onConversationExport(conversation) },
@@ -1207,10 +1360,13 @@ private fun ConversationSectionHeader(
 private fun ConversationTextRow(
     conversation: ConversationSummaryUi,
     selected: Boolean,
+    showProjectBadge: Boolean = false,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onMoveToFolder: () -> Unit,
+    onMoveToProject: () -> Unit = {},
+    onRemoveFromProject: () -> Unit = {},
     onTogglePin: () -> Unit,
     onExportMarkdown: () -> Unit,
     onExport: () -> Unit,
@@ -1270,15 +1426,26 @@ private fun ConversationTextRow(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = conversation.title.ifBlank { conversation.preview },
-                color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                style = MiuixTheme.textStyles.body1,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = conversation.title.ifBlank { conversation.preview },
+                    color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showProjectBadge && !conversation.projectName.isNullOrBlank()) {
+                    Text(
+                        text = conversation.projectName,
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.footnote1,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (conversation.isActiveRun || conversation.hasCompletionMarker) {
                 Box(
                     modifier = Modifier
@@ -1402,6 +1569,40 @@ private fun ConversationTextRow(
             DropdownMenuItem(
                 modifier = DrawerMenuItemModifier,
                 contentPadding = DrawerMenuItemPadding,
+                text = { Text(stringResource(R.string.project_move_action)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                    )
+                },
+                onClick = {
+                    showActionMenu = false
+                    onMoveToProject()
+                },
+            )
+            if (conversation.projectId != null) {
+                DropdownMenuItem(
+                    modifier = DrawerMenuItemModifier,
+                    contentPadding = DrawerMenuItemPadding,
+                    text = { Text(stringResource(R.string.project_remove_action)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                        )
+                    },
+                    onClick = {
+                        showActionMenu = false
+                        onRemoveFromProject()
+                    },
+                )
+            }
+            DropdownMenuItem(
+                modifier = DrawerMenuItemModifier,
+                contentPadding = DrawerMenuItemPadding,
                 text = { Text(text = stringResource(R.string.action_delete), color = MiuixTheme.colorScheme.error) },
                 leadingIcon = {
                     Icon(
@@ -1418,6 +1619,309 @@ private fun ConversationTextRow(
             )
         }
     }
+}
+
+private const val PROJECT_PREVIEW_LIMIT = 5
+
+@Composable
+private fun ProjectSectionHeader(onCreateProject: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = DrawerMetrics.RowHorizontalPadding,
+                top = DrawerMetrics.SectionTopPadding,
+                bottom = DrawerMetrics.SectionBottomPadding,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.project_section_title),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.footnote1,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        DrawerChip(
+            label = stringResource(R.string.project_create),
+            selected = false,
+            icon = Icons.Rounded.Add,
+            onClick = onCreateProject,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ProjectTreeRow(
+    project: ProjectSummaryUi,
+    expanded: Boolean,
+    active: Boolean,
+    onToggle: () -> Unit,
+    onNewConversation: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onOpenWorkspaceFiles: () -> Unit,
+    onOpenTerminal: () -> Unit,
+) {
+    var showActionMenu by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val isCoui = LocalUiStyle.current == AppearanceUiStyle.COUI
+    val couiDark = if (isCoui) CouiTheme.isDark else false
+    val tinted = io.github.mangi.eta.ui.app.LocalTintedSurfacePalette.current
+    val activeBg = when {
+        tinted != null -> tinted.bubbleBg
+        isCoui -> androidx.compose.ui.graphics.lerp(
+            CouiPageDefaults.themeColors(couiDark).card,
+            MiuixTheme.colorScheme.primary,
+            if (couiDark) 0.22f else 0.11f,
+        )
+        else -> MiuixTheme.colorScheme.primaryContainer
+    }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = DrawerMetrics.RowMinHeight)
+                .clip(RoundedCornerShape(DrawerMetrics.RowCornerRadius))
+                .background(if (active) activeBg else Color.Transparent)
+                .combinedClickable(
+                    hapticFeedbackEnabled = false,
+                    onClick = {
+                        TouchHaptics.click(view)
+                        onToggle()
+                    },
+                    onLongClick = {
+                        TouchHaptics.longPress(view)
+                        showActionMenu = true
+                    },
+                )
+                .padding(
+                    horizontal = DrawerMetrics.RowHorizontalPadding,
+                    vertical = DrawerMetrics.RowVerticalPadding,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MiuixTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = project.name,
+                    color = if (active) {
+                        MiuixTheme.colorScheme.primary
+                    } else {
+                        MiuixTheme.colorScheme.onSurface
+                    },
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = project.workingDirLabel
+                    ?: project.conversationCount.takeIf { it > 0 }?.let { count ->
+                        androidx.compose.ui.res.pluralStringResource(
+                            R.plurals.project_conversation_count,
+                            count,
+                            count,
+                        )
+                    }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.footnote1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        TouchHaptics.click(view)
+                        onNewConversation()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.project_new_chat_desc, project.name),
+                    modifier = Modifier.size(18.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        EtaDropdownMenu(
+            expanded = showActionMenu,
+            onDismissRequest = { showActionMenu = false },
+            offset = DpOffset(x = 8.dp, y = 8.dp),
+            alignEnd = true,
+        ) {
+            DropdownMenuItem(
+                modifier = DrawerMenuItemModifier,
+                contentPadding = DrawerMenuItemPadding,
+                text = { Text(stringResource(R.string.action_new_conversation)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                    )
+                },
+                onClick = {
+                    showActionMenu = false
+                    onNewConversation()
+                },
+            )
+            DropdownMenuItem(
+                modifier = DrawerMenuItemModifier,
+                contentPadding = DrawerMenuItemPadding,
+                text = { Text(stringResource(R.string.project_edit)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                    )
+                },
+                onClick = {
+                    showActionMenu = false
+                    onEdit()
+                },
+            )
+            DropdownMenuItem(
+                modifier = DrawerMenuItemModifier,
+                contentPadding = DrawerMenuItemPadding,
+                text = { Text(stringResource(R.string.project_hub_open_files)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                    )
+                },
+                onClick = {
+                    showActionMenu = false
+                    onOpenWorkspaceFiles()
+                },
+            )
+            DropdownMenuItem(
+                modifier = DrawerMenuItemModifier,
+                contentPadding = DrawerMenuItemPadding,
+                text = { Text(stringResource(R.string.project_hub_open_terminal)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                    )
+                },
+                onClick = {
+                    showActionMenu = false
+                    onOpenTerminal()
+                },
+            )
+            DropdownMenuItem(
+                modifier = DrawerMenuItemModifier,
+                contentPadding = DrawerMenuItemPadding,
+                text = {
+                    Text(
+                        text = stringResource(R.string.project_delete),
+                        color = MiuixTheme.colorScheme.error,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(DrawerMetrics.ActionIconSize),
+                        tint = MiuixTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    showActionMenu = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreateProjectRow(onClick: () -> Unit) {
+    val view = LocalView.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = DrawerMetrics.RowMinHeight)
+            .clip(RoundedCornerShape(DrawerMetrics.RowCornerRadius))
+            .clickable {
+                TouchHaptics.click(view)
+                onClick()
+            }
+            .padding(
+                horizontal = DrawerMetrics.RowHorizontalPadding,
+                vertical = DrawerMetrics.RowVerticalPadding,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CreateNewFolder,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MiuixTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.project_create),
+            color = MiuixTheme.colorScheme.primary,
+            style = MiuixTheme.textStyles.body1,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ProjectShowMoreRow(hiddenCount: Int, showAll: Boolean, onClick: () -> Unit) {
+    val view = LocalView.current
+    Text(
+        text = if (showAll) {
+            stringResource(R.string.project_show_less)
+        } else {
+            stringResource(R.string.project_show_more, hiddenCount)
+        },
+        color = MiuixTheme.colorScheme.primary,
+        style = MiuixTheme.textStyles.footnote1,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(DrawerMetrics.RowCornerRadius))
+            .clickable {
+                TouchHaptics.click(view)
+                onClick()
+            }
+            .padding(
+                start = DrawerMetrics.RowHorizontalPadding + 22.dp,
+                top = 6.dp,
+                bottom = 6.dp,
+            ),
+    )
 }
 
 @Composable

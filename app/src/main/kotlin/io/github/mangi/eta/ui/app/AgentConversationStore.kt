@@ -23,7 +23,9 @@ import io.github.mangi.eta.data.db.ConversationMetadata
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.toDomain
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.ConversationFolderUi
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
@@ -73,6 +75,9 @@ internal object AgentConversationStore {
         val pinnedIds: Set<String> = emptySet(),
         val completionMarkerIds: Set<String> = emptySet(),
         val folders: List<ConversationFolderUi> = emptyList(),
+        val projectIds: Map<String, String> = emptyMap(),
+        // 项目列表只读加载：全量保存不替换项目表，增删改走 ProjectRepository。
+        val projects: List<Project> = emptyList(),
         val legacyEmptyPlaceholderIds: Set<String> = emptySet(),
     )
 
@@ -226,6 +231,7 @@ internal object AgentConversationStore {
         pinnedIds: Set<String> = emptySet(),
         completionMarkerIds: Set<String> = emptySet(),
         folders: List<ConversationFolderUi> = emptyList(),
+        projectIds: Map<String, String> = emptyMap(),
     ) {
         val appContext = context.applicationContext
         saveMutex.withLock {
@@ -253,6 +259,7 @@ internal object AgentConversationStore {
                         providerId = state.providerId,
                         modelId = state.modelId,
                         assistantId = state.assistantId,
+                        projectId = projectIds[id],
                     )
                 }
                 val database = EtaDatabase.get(appContext)
@@ -274,9 +281,23 @@ internal object AgentConversationStore {
                     }
                     dao.insertMissingConversations(metadata)
                     dao.updateConversationMetadata(metadata.map { row ->
-                        ConversationMetadata(row.id, row.title, row.thinkingEnabled, row.reasoningEffort,
-                            row.appliedRuntimeRunIdsJson, row.createdAt, row.updatedAt, row.folderId,
-                            row.isPinned, row.hasCompletionMarker, row.providerId, row.modelId, row.assistantId)
+                        // 命名参数构造：字段增减时位置参数会静默错位（projectId 防清空靠这里）。
+                        ConversationMetadata(
+                            id = row.id,
+                            title = row.title,
+                            thinkingEnabled = row.thinkingEnabled,
+                            reasoningEffort = row.reasoningEffort,
+                            appliedRuntimeRunIdsJson = row.appliedRuntimeRunIdsJson,
+                            createdAt = row.createdAt,
+                            updatedAt = row.updatedAt,
+                            folderId = row.folderId,
+                            isPinned = row.isPinned,
+                            hasCompletionMarker = row.hasCompletionMarker,
+                            providerId = row.providerId,
+                            modelId = row.modelId,
+                            assistantId = row.assistantId,
+                            projectId = row.projectId,
+                        )
                     })
                     dao.deleteState()
                     for ((conversationId, state) in sorted) {
@@ -629,7 +650,12 @@ internal object AgentConversationStore {
         selectedOnly: Boolean,
         initialSelection: InitialSelection,
     ): Snapshot {
-        val dao = EtaDatabase.get(context).conversationDao()
+        val database = EtaDatabase.get(context)
+        val dao = database.conversationDao()
+        // 项目只读加载，不进全量替换；归属指向已删除项目的会话按未归属处理。
+        // 走 DAO 而非 ProjectRepository.list，保持在 load() 的事务线程内。
+        val projects = database.projectDao().projects().map { it.toDomain() }
+        val validProjectIds = projects.mapTo(mutableSetOf()) { it.id }
         val conversations = dao.conversations()
         if (conversations.isEmpty()) {
             return Snapshot(
@@ -639,6 +665,7 @@ internal object AgentConversationStore {
                 updatedAt = emptyMap(),
                 createdAt = emptyMap(),
                 folders = dao.folders().toUiFolders(),
+                projects = projects,
             )
         }
 
@@ -686,6 +713,13 @@ internal object AgentConversationStore {
             pinnedIds = conversations.filter { it.isPinned }.map { it.id }.toSet(),
             completionMarkerIds = conversations.filter { it.hasCompletionMarker }.map { it.id }.toSet(),
             folders = dao.folders().toUiFolders(),
+            projectIds = conversations
+                .mapNotNull { conversation ->
+                    conversation.projectId?.takeIf { it in validProjectIds }
+                        ?.let { conversation.id to it }
+                }
+                .toMap(),
+            projects = projects,
             legacyEmptyPlaceholderIds = legacyEmptyIds,
         )
     }

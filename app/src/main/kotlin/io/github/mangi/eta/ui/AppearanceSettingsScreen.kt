@@ -48,6 +48,7 @@ import io.github.mangi.eta.ui.app.seedColor
 import io.github.mangi.eta.ui.haptics.TouchHaptics
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.model.AnswerFoldLevel
 import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearanceAppIcon
@@ -106,6 +108,9 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
     val appearance = LocalAppearanceSettings.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    // 浮窗胶囊三态不在 AppearanceSettings 里，单独订阅其 DataStore Flow（默认开）。
+    val overlayDockEnabled by remember { SettingsDataStore.overlayDockEnabledFlow() }
+        .collectAsState(initial = true)
     var scaleDraft by remember(appearance.interfaceScale) {
         mutableFloatStateOf(appearance.interfaceScale * 100f)
     }
@@ -124,6 +129,12 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
         val scale = normalizeInterfaceScale(percent.roundToInt() / 100f)
         scaleDraft = scale * 100f
         update { current -> current.copy(interfaceScale = scale) }
+    }
+
+    fun setOverlayDockEnabled(enabled: Boolean) {
+        coroutineScope.launch {
+            SettingsDataStore.setOverlayDockEnabled(enabled)
+        }
     }
 
     fun selectUiStyle(uiStyle: AppearanceUiStyle) {
@@ -224,6 +235,8 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
             foldLabels = foldLabels,
             scaleDraft = scaleDraft,
             onScaleDraftChange = { scaleDraft = it },
+            overlayDockEnabled = overlayDockEnabled,
+            onOverlayDockEnabledChange = ::setOverlayDockEnabled,
             onSelectUiStyle = ::selectUiStyle,
             onSelectAppIcon = ::selectAppIcon,
             onUpdate = ::update,
@@ -477,6 +490,12 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                         update { current -> current.copy(predictiveBackEnabled = enabled) }
                     },
                 )
+                SwitchPreference(
+                    title = stringResource(R.string.settings_overlay_dock),
+                    summary = stringResource(R.string.settings_overlay_dock_summary),
+                    checked = overlayDockEnabled,
+                    onCheckedChange = ::setOverlayDockEnabled,
+                )
                 if (blurSupported) {
                     SwitchPreference(
                         title = stringResource(R.string.appearance_progressive_blur),
@@ -552,6 +571,8 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
 @Composable
 private fun CouiAppearanceSettingsContent(
     appearance: AppearanceSettings,
+    overlayDockEnabled: Boolean,
+    onOverlayDockEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     uiStyles: List<AppearanceUiStyle>,
     uiStyleLabels: List<String>,
@@ -679,6 +700,13 @@ private fun CouiAppearanceSettingsContent(
                 summary = stringResource(R.string.appearance_predictive_back_summary),
                 checked = appearance.predictiveBackEnabled,
                 onCheckedChange = { enabled -> onUpdate { it.copy(predictiveBackEnabled = enabled) } },
+            )
+            Divider()
+            CouiSwitchPreference(
+                title = stringResource(R.string.settings_overlay_dock),
+                summary = stringResource(R.string.settings_overlay_dock_summary),
+                checked = overlayDockEnabled,
+                onCheckedChange = onOverlayDockEnabledChange,
             )
             Divider()
             CouiInterfaceScalePreference(

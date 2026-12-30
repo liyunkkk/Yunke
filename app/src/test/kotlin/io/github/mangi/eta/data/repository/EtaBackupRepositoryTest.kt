@@ -17,6 +17,7 @@ import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.ProjectEntity
 import io.github.mangi.eta.data.db.toEntity
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.withApiKey
@@ -566,6 +567,150 @@ class EtaBackupRepositoryTest {
         } finally {
             image.parentFile!!.deleteRecursively()
         }
+    }
+
+
+    private fun projectEntity(id: String, name: String = "项目-$id") = ProjectEntity(
+        id = id,
+        name = name,
+        instructions = "指令-$id",
+        workingDirKind = "workspace",
+        workingDirPath = "eta-demo",
+        createdAt = 1L,
+        updatedAt = 2L,
+    )
+
+    private fun projectConversation(id: String, projectId: String?) = ConversationEntity(
+        id = id,
+        title = "会话-$id",
+        thinkingEnabled = false,
+        createdAt = 1L,
+        updatedAt = 2L,
+        projectId = projectId,
+    )
+
+    @Test
+    fun projectBackupRoundTripRestoresProjectsAndBindings() = runBlocking {
+        val database = EtaDatabase.get(context)
+        database.projectDao().upsert(projectEntity("proj-backup"))
+        database.conversationDao().replaceAll(
+            conversations = listOf(projectConversation("conv-in-project", "proj-backup")),
+            messages = listOf(
+                ConversationMessageEntity(
+                    id = "message-in-project",
+                    conversationId = "conv-in-project",
+                    sortIndex = 0,
+                    type = "user",
+                    content = "项目里的消息",
+                ),
+            ),
+            contextCheckpoints = emptyList(),
+            state = null,
+        )
+        val output = ByteArrayOutputStream()
+        val exported = EtaBackupRepository.export(context, output)
+        assertEquals(1, exported.projectCount)
+
+        database.projectDao().deleteAndDetach("proj-backup")
+        database.conversationDao().replaceAll(
+            conversations = emptyList(),
+            messages = emptyList(),
+            contextCheckpoints = emptyList(),
+            state = null,
+        )
+        assertTrue(database.projectDao().projects().isEmpty())
+
+        val imported = EtaBackupRepository.import(context, ByteArrayInputStream(output.toByteArray()))
+        assertEquals(1, imported.projectCount)
+        assertEquals(listOf(projectEntity("proj-backup")), database.projectDao().projects())
+        assertEquals(
+            "proj-backup",
+            database.conversationDao().conversationProjectId("conv-in-project"),
+        )
+    }
+
+    @Test
+    fun oldBackupWithoutProjectsKeepsExistingProjects() = runBlocking {
+        val database = EtaDatabase.get(context)
+        database.projectDao().upsert(projectEntity("proj-kept"))
+        // projects = null 模拟旧备份：编码时不写该字段，导入保留现有项目不清；
+        // 会话指向现有项目则保留绑定，指向不存在项目则解绑。
+        val document = EtaBackupDocument(
+            exportedAt = 0,
+            conversations = listOf(
+                projectConversation("conv-kept", "proj-kept"),
+                projectConversation("conv-ghost", "proj-missing"),
+                projectConversation("conv-plain", null),
+            ),
+        )
+        val raw = kotlinx.serialization.json.Json.encodeToString(EtaBackupDocument.serializer(), document)
+        assertFalse(raw.contains("\"projects\""))
+        val summary = EtaBackupRepository.import(context, ByteArrayInputStream(raw.toByteArray()))
+        assertEquals(0, summary.projectCount)
+        assertEquals(listOf("proj-kept"), database.projectDao().projects().map { it.id })
+        assertEquals("proj-kept", database.conversationDao().conversationProjectId("conv-kept"))
+        assertEquals(null, database.conversationDao().conversationProjectId("conv-ghost"))
+        assertEquals(null, database.conversationDao().conversationProjectId("conv-plain"))
+    }
+
+    @Test
+    fun danglingProjectIdIsNormalizedOnRestore() = runBlocking {
+        val database = EtaDatabase.get(context)
+        database.projectDao().upsert(projectEntity("proj-stale"))
+        val document = EtaBackupDocument(
+            exportedAt = 0,
+            projects = listOf(projectEntity("proj-real")),
+            conversations = listOf(
+                projectConversation("conv-real", "proj-real"),
+                projectConversation("conv-dangling", "proj-ghost"),
+            ),
+        )
+        val raw = kotlinx.serialization.json.Json.encodeToString(EtaBackupDocument.serializer(), document)
+        val summary = EtaBackupRepository.import(context, ByteArrayInputStream(raw.toByteArray()))
+        assertEquals(1, summary.projectCount)
+        // 全量替换：旧项目被清掉；悬空绑定解绑（含 rewriteRestoredPaths 二次写入后仍为 null）。
+        assertEquals(listOf("proj-real"), database.projectDao().projects().map { it.id })
+        assertEquals("proj-real", database.conversationDao().conversationProjectId("conv-real"))
+        assertEquals(null, database.conversationDao().conversationProjectId("conv-dangling"))
+    }
+
+    @Test
+    fun invalidProjectsAreRejectedByValidation() = runBlocking {
+        val invalidDocuments = listOf(
+            EtaBackupDocument(
+                exportedAt = 0,
+                projects = listOf(projectEntity("proj-dup"), projectEntity("proj-dup")),
+            ),
+            EtaBackupDocument(exportedAt = 0, projects = listOf(projectEntity(" "))),
+            EtaBackupDocument(exportedAt = 0, projects = listOf(projectEntity("proj-blank", name = " "))),
+            EtaBackupDocument(
+                exportedAt = 0,
+                projects = listOf(
+                    projectEntity("proj-long").copy(
+                        instructions = "x".repeat(ProjectRepository.MAX_INSTRUCTIONS_LENGTH + 1),
+                    ),
+                ),
+            ),
+            EtaBackupDocument(
+                exportedAt = 0,
+                projects = (1..1_001).map { projectEntity("proj-$it") },
+            ),
+        )
+        invalidDocuments.forEach { document ->
+            val raw = kotlinx.serialization.json.Json.encodeToString(EtaBackupDocument.serializer(), document)
+            assertTrue(
+                runCatching {
+                    EtaBackupRepository.inspect(ByteArrayInputStream(raw.toByteArray()))
+                }.isFailure,
+            )
+        }
+        // 合法项目通过校验且 summary 带 projectCount。
+        val valid = EtaBackupDocument(exportedAt = 0, projects = listOf(projectEntity("proj-ok")))
+        val raw = kotlinx.serialization.json.Json.encodeToString(EtaBackupDocument.serializer(), valid)
+        assertEquals(
+            1,
+            EtaBackupRepository.inspect(ByteArrayInputStream(raw.toByteArray())).projectCount,
+        )
     }
 
     @Test(expected = EtaBackupException::class)

@@ -14,14 +14,14 @@ internal interface ConversationDao {
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
             "applied_runtime_run_ids_json, created_at, updated_at, folder_id, is_pinned, has_completion_marker, " +
-            "provider_id, model_id, assistant_id " +
+            "provider_id, model_id, assistant_id, project_id " +
             "FROM conversations ORDER BY updated_at DESC"
     )
     suspend fun conversations(): List<ConversationMetadata>
 
     // Count raw rows, including message types the current UI does not recognize.
     @Query("SELECT c.id FROM conversations c " +
-        "WHERE c.id GLOB 'conv-*' AND c.title = '' AND c.folder_id = '' " +
+        "WHERE c.id GLOB 'conv-*' AND c.title = '' AND c.folder_id = '' AND c.project_id IS NULL " +
         "AND c.is_pinned = 0 AND c.has_completion_marker = 0 " +
         "AND c.history_json = '[]' AND c.applied_runtime_run_ids_json = '[]' " +
         "AND NOT EXISTS (SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id) " +
@@ -32,15 +32,29 @@ internal interface ConversationDao {
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
             "applied_runtime_run_ids_json, created_at, updated_at, folder_id, is_pinned, has_completion_marker, " +
-            "provider_id, model_id, assistant_id " +
+            "provider_id, model_id, assistant_id, project_id " +
             "FROM conversations ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
     )
     suspend fun conversationsPage(limit: Int, offset: Int): List<ConversationMetadata>
 
     @Query("SELECT id, title, thinking_enabled, reasoning_effort, applied_runtime_run_ids_json, " +
-        "created_at, updated_at, folder_id, is_pinned, has_completion_marker, provider_id, model_id, assistant_id " +
+        "created_at, updated_at, folder_id, is_pinned, has_completion_marker, provider_id, model_id, assistant_id, project_id " +
         "FROM conversations WHERE id = :id")
     suspend fun conversationMetadata(id: String): ConversationMetadata?
+
+    @Query("SELECT project_id FROM conversations WHERE id = :conversationId")
+    suspend fun conversationProjectId(conversationId: String): String?
+
+    @Query("UPDATE conversations SET project_id = :projectId WHERE id IN (:conversationIds)")
+    suspend fun updateConversationProjectsChunk(conversationIds: List<String>, projectId: String?)
+
+    /** 批量移动会话归属；空列表直接返回，避免生成 IN ()；分片避开 SQLite 变量上限。 */
+    suspend fun updateConversationProjects(conversationIds: List<String>, projectId: String?) {
+        if (conversationIds.isEmpty()) return
+        conversationIds.chunked(500).forEach { chunk ->
+            updateConversationProjectsChunk(chunk, projectId)
+        }
+    }
 
     /** 会话最后活动时间（毫秒）：会话不存在时给 null。会话 Todo 清单的过期判定用它当基准。 */
     @Query("SELECT updated_at FROM conversations WHERE id = :id")

@@ -9,7 +9,10 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import kotlinx.serialization.Serializable
 
 @Serializable
-@Entity(tableName = "conversations")
+@Entity(
+    tableName = "conversations",
+    indices = [Index("project_id")],
+)
 internal data class ConversationEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -32,6 +35,9 @@ internal data class ConversationEntity(
     val modelId: String = "",
     @ColumnInfo(name = "assistant_id", defaultValue = "''")
     val assistantId: String = "",
+    /** 所属项目 ID；null 表示独立历史对话。无外键：项目删除时由 DAO 显式解绑。 */
+    @ColumnInfo(name = "project_id")
+    val projectId: String? = null,
 )
 
 internal data class ConversationMetadata(
@@ -48,6 +54,7 @@ internal data class ConversationMetadata(
     @ColumnInfo(name = "provider_id") val providerId: String = "",
     @ColumnInfo(name = "model_id") val modelId: String = "",
     @ColumnInfo(name = "assistant_id") val assistantId: String = "",
+    @ColumnInfo(name = "project_id") val projectId: String? = null,
 )
 
 @Serializable

@@ -253,6 +253,8 @@ internal fun AgentChatBody(
     isDrawerOpen: Boolean = false,
     scrollToMessageId: String? = null,
     onScrollToMessageConsumed: () -> Unit = {},
+    emptyContent: (@Composable (Modifier) -> Unit)? = null,
+    inputPlaceholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val chatComposeStartedNs = if (StreamPerformanceDiagnostics.enabled) System.nanoTime() else 0L
@@ -521,6 +523,8 @@ internal fun AgentChatBody(
                 currentBrowserMessageId = currentBrowserMessageId,
                 scrollToMessageId = scrollToMessageId,
                 onScrollToMessageConsumed = onScrollToMessageConsumed,
+                emptyContent = emptyContent,
+                inputPlaceholderOverride = inputPlaceholderOverride,
                 modifier = modifier,
             )
             if (tickOutlineOpen && turnTicks.isNotEmpty()) {
@@ -618,6 +622,8 @@ internal fun AgentChatScaffold(
     onScrollToMessageConsumed: () -> Unit = {},
     gptSpeedMode: io.github.mangi.eta.data.model.GptSpeedMode = io.github.mangi.eta.data.model.GptSpeedMode.NORMAL,
     onCycleGptSpeedMode: () -> Unit = {},
+    emptyContent: (@Composable (Modifier) -> Unit)? = null,
+    inputPlaceholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val appearance = LocalAppearanceSettings.current
@@ -711,6 +717,7 @@ internal fun AgentChatScaffold(
                 onAssistantSelected = onAssistantSelected,
                 gptSpeedMode = gptSpeedMode,
                 onCycleGptSpeedMode = onCycleGptSpeedMode,
+                placeholderOverride = inputPlaceholderOverride,
             )
         },
     ) { innerPadding ->
@@ -742,13 +749,18 @@ internal fun AgentChatScaffold(
                 .captureGlassBackdrop(chatContentBackdrop),
         ) {
         if (!hasMessages) {
-            EmptyChatState(
-                showSuggestions = showEmptySuggestions,
-                onSuggestionClick = onSuggestionClick,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = topBarInset, bottom = bottomPadding),
-            )
+            val emptyModifier = Modifier
+                .fillMaxSize()
+                .padding(top = topBarInset, bottom = bottomPadding)
+            if (emptyContent != null) {
+                emptyContent(emptyModifier)
+            } else {
+                EmptyChatState(
+                    showSuggestions = showEmptySuggestions,
+                    onSuggestionClick = onSuggestionClick,
+                    modifier = emptyModifier,
+                )
+            }
         } else {
             AgentConversationMessages(
                 visibleMessages = visibleMessages,
@@ -2291,6 +2303,7 @@ private fun AgentChatBottomBar(
     onAssistantSelected: (String) -> Unit = {},
     gptSpeedMode: io.github.mangi.eta.data.model.GptSpeedMode = io.github.mangi.eta.data.model.GptSpeedMode.NORMAL,
     onCycleGptSpeedMode: () -> Unit = {},
+    placeholderOverride: String? = null,
 ) {
     val drawerBlocksIme = LocalConversationDrawerBlocksIme.current
     // 语音态点「键盘」：停止语音态后把焦点还回输入框，普通输入能力立即可用。
@@ -2410,6 +2423,7 @@ private fun AgentChatBottomBar(
                     onAssistantSelected = onAssistantSelected,
                     gptSpeedMode = gptSpeedMode,
                     onCycleGptSpeedMode = onCycleGptSpeedMode,
+                    placeholderOverride = placeholderOverride,
                     focusRequester = composerFocus,
                     onInputFocusChanged = onInputFocusChanged,
                     modifier = Modifier.fillMaxWidth(),

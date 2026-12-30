@@ -315,6 +315,7 @@ internal object Prefs {
                 is Boolean -> key to "b:$value"
                 is Int -> key to "i:$value"
                 is Long -> key to "l:$value"
+                is Float -> key to "f:$value"
                 is String -> key to "s:$value"
                 else -> null
             }
@@ -331,6 +332,7 @@ internal object Prefs {
                 'b' -> editor.putBoolean(key, payload.toBooleanStrictOrNull() ?: return@forEach)
                 'i' -> editor.putInt(key, payload.toIntOrNull() ?: return@forEach)
                 'l' -> editor.putLong(key, payload.toLongOrNull() ?: return@forEach)
+                'f' -> editor.putFloat(key, payload.toFloatOrNull() ?: return@forEach)
                 's' -> editor.putString(key, payload)
             }
         }

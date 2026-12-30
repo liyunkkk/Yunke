@@ -35,6 +35,21 @@ class ConversationSearchResultsTest {
         assertEquals(listOf("a", "c"), state(" ui ").searchResults().map { it.id })
     }
 
+    @Test fun matchesProjectNameAndCarriesItInResults() {
+        val projectChat = summary("p", "Roadmap", "milestones")
+            .copy(projectId = "proj-1", projectName = "Alpha")
+        val pane = ConversationPaneUiState(
+            conversations = chats,
+            selectedConversationId = null,
+            searchQuery = "alpha",
+            historyConversations = chats + projectChat,
+            projects = listOf(ProjectSummaryUi(id = "proj-1", name = "Alpha")),
+        )
+        val results = pane.searchResults()
+        assertEquals(listOf("p"), results.map { it.id })
+        assertEquals("Alpha", results.single().projectName)
+    }
+
     @Test fun searchDoesNotEscapeTheSelectedFolder() {
         val pane = state("").copy(conversations = listOf(chats[1]), selectedFolderId = "work")
         assertEquals(listOf(chats[1]), pane.copy(searchQuery = "kotlin").searchResults())

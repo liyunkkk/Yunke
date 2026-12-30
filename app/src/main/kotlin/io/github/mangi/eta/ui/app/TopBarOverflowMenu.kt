@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,6 +76,8 @@ internal fun TopBarOverflowMenu(
     onOpenHistoryHit: (MessageSearchHit) -> Unit = {},
     tokenUsage: ConversationTokenUsageUi = ConversationTokenUsageUi(),
     subAgentStatuses: List<SubAgentContextStats> = emptyList(),
+    /** 当前对话所属项目的编辑入口；null 时不展示。 */
+    onEditCurrentProject: (() -> Unit)? = null,
 ) {
     val menuState = rememberEtaMenuState()
     val interactiveModePreference = remember { InteractiveModePreference() }
@@ -136,6 +139,25 @@ internal fun TopBarOverflowMenu(
                 },
                 onClick = { TouchHaptics.click(view); menuState.dismiss(); onNewConversation() },
             )
+            if (onEditCurrentProject != null) {
+                DropdownMenuItem(
+                    modifier = CompactMenuItemModifier,
+                    contentPadding = CompactMenuItemPadding,
+                    text = { Text(stringResource(R.string.project_edit)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(TopBarMenuIconSize),
+                        )
+                    },
+                    onClick = {
+                        TouchHaptics.click(view)
+                        menuState.dismiss()
+                        onEditCurrentProject()
+                    },
+                )
+            }
             DropdownMenuItem(
                 modifier = CompactMenuItemModifier,
                 contentPadding = CompactMenuItemPadding,

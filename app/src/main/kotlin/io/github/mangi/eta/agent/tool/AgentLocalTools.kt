@@ -24,6 +24,7 @@ import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.model.AgentSelfToolCatalog
 import io.github.mangi.eta.agent.overlay.AgentHapticFeedback
 import io.github.mangi.eta.agent.overlay.GestureIndicator
+import io.github.mangi.eta.agent.project.ResolvedProjectWorkingDir
 import io.github.mangi.eta.agent.runtime.AgentAppContext
 import io.github.mangi.eta.agent.skill.SkillArchiveInspectionResult
 import io.github.mangi.eta.agent.skill.SkillCompatibilityChecker
@@ -133,6 +134,8 @@ internal class AgentLocalTools(
     private val selfForegroundPackage: () -> String? = {
         AgentAccessibilityService.current()?.currentMainDisplayPackageName()
     },
+    /** 当前会话绑定的项目目录，只作终端/文件工具的默认锚点；null 时行为与无项目一致。 */
+    private val projectWorkingDir: ResolvedProjectWorkingDir? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     /** ASK 只在第一次界面操作前问一次，之后整轮 run 都用选定的位置。 */
@@ -204,6 +207,7 @@ internal class AgentLocalTools(
         selectedLinuxEnvironmentProvider = {
             LinuxEnvironmentSettingsRepository.current(context).terminalEnvironment
         },
+        projectWorkingDir = projectWorkingDir,
     )
 
     private val webToolsDelegate = lazy {

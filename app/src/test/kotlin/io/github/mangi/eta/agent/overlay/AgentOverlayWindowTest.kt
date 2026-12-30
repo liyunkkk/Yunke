@@ -14,23 +14,35 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 class AgentOverlayWindowTest {
     /**
-     * 胶囊浮层：顶部状态胶囊有确定尺寸档位、非模态、可识别；
-     * 氛围光窗口全屏、触摸穿透、同样非模态。旧 orb/bubble 方案已下线。
+     * 三态浮窗双层宿主：全屏视觉舞台收起态触摸穿透、非模态、可识别；
+     * 隐形触控代理只覆盖卡片局部且可触摸；氛围光窗口全屏穿透。旧 orb/bubble 方案已下线。
      */
     @Test fun capsuleAndGlowStayNonModalAndIdentifiable() {
         val controller = Robolectric.buildService(AgentRuntimeService::class.java).create()
         try {
             val service = controller.get()
             val capsuleLp = AgentRuntimeService::class.java
-                .getDeclaredMethod("capsuleLayoutParams").apply { isAccessible = true }
+                .getDeclaredMethod("capsuleStageLayoutParams").apply { isAccessible = true }
                 .invoke(service) as WindowManager.LayoutParams
-            // 收起态是固定尺寸（不是 WRAP_CONTENT），高度为收起档。
+            // 全屏舞台尺寸恒定（整屏像素），收起态触摸穿透，不挡底层 App。
             assertTrue(capsuleLp.width > 0)
             assertTrue(capsuleLp.height > 0)
             assertEquals("Eta Agent Capsule", capsuleLp.title.toString())
+            assertTrue(capsuleLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
             assertTrue(capsuleLp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
             assertTrue(capsuleLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL != 0)
             assertEquals(0, capsuleLp.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+
+            val proxyLp = AgentRuntimeService::class.java
+                .getDeclaredMethod("touchProxyLayoutParams").apply { isAccessible = true }
+                .invoke(service) as WindowManager.LayoutParams
+            // 触控代理只覆盖收起态卡片局部（小于全屏舞台），可触摸、不可获焦。
+            assertTrue(proxyLp.width in 1 until capsuleLp.width)
+            assertTrue(proxyLp.height in 1 until capsuleLp.height)
+            assertEquals("Eta Agent Capsule Touch", proxyLp.title.toString())
+            assertEquals(0, proxyLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            assertTrue(proxyLp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+            assertTrue(proxyLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL != 0)
 
             val glowLp = AgentRuntimeService::class.java
                 .getDeclaredMethod("glowLayoutParams").apply { isAccessible = true }
@@ -49,6 +61,7 @@ class AgentOverlayWindowTest {
             assertFalse(AgentRuntimeService::class.java.declaredFields.any { it.name == "orbView" })
             assertFalse(AgentRuntimeService::class.java.declaredFields.any { it.name == "bubbleView" })
             assertTrue(AgentRuntimeService::class.java.declaredFields.any { it.name == "capsuleView" })
+            assertTrue(AgentRuntimeService::class.java.declaredFields.any { it.name == "touchProxyView" })
         } finally { controller.destroy() }
     }
 }

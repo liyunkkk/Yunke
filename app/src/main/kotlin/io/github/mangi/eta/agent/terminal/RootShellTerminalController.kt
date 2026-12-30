@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.terminal
 
 import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.project.ProjectWorkingDirResolver
+import io.github.mangi.eta.agent.project.ResolvedProjectWorkingDir
 import io.github.mangi.eta.core.AgentLogger
 
 import java.io.File
@@ -23,6 +25,8 @@ internal class RootShellTerminalController(
     },
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     private val resolveReadPath: (String) -> String = { it },
+    /** 当前会话绑定的项目目录；null 时默认目录行为与无项目时完全一致。 */
+    private val projectWorkingDir: ResolvedProjectWorkingDir? = null,
 ) : AutoCloseable {
     private companion object {
         const val DEFAULT_CWD = "/data/local/tmp/eta"
@@ -195,7 +199,7 @@ internal class RootShellTerminalController(
             return errorJson("TERMINAL_CLOSED", "terminal controller 已关闭")
         }
 
-        val mkdirDefault = if (safeCwd == TerminalRuntime.workspace(normalizedIdentity)) "mkdir -p ${shellQuote(safeCwd)} && " else ""
+        val mkdirDefault = if (shouldAutoCreateDir(safeCwd, normalizedEnvironment, normalizedIdentity)) "mkdir -p ${shellQuote(safeCwd)} && " else ""
         val setup = "${mkdirDefault}cd ${shellQuote(safeCwd)} && export TERM=dumb NO_COLOR=1"
         val setupResult = runSessionCommand(session, setup, timeoutMs = 5_000)
         if (setupResult.exitCode != 0 || setupResult.timedOut) {
@@ -286,7 +290,7 @@ internal class RootShellTerminalController(
         val normalizedIdentity = normalizeIdentity(identity)
         environmentPreflight(normalizedIdentity, environment)?.let { return it }
         val safeCwd = normalizeCwd(cwd, environment, normalizedIdentity)
-        val setup = if (safeCwd == TerminalRuntime.workspace(normalizedIdentity)) "mkdir -p ${shellQuote(safeCwd)} && " else ""
+        val setup = if (shouldAutoCreateDir(safeCwd, environment, normalizedIdentity)) "mkdir -p ${shellQuote(safeCwd)} && " else ""
         val fullCommand = "${setup}cd ${shellQuote(safeCwd)} && export TERM=dumb NO_COLOR=1 && $trimmed"
         var startFailure = "stage=unknown"
         val process = processSupervisor.startShellProcess(
@@ -741,7 +745,7 @@ internal class RootShellTerminalController(
         environmentPreflight(normalizedIdentity, environment)?.let { return it }
         val safeCwd = normalizeCwd(cwd, environment, normalizedIdentity)
         val timeout = timeoutSeconds.coerceIn(1, MAX_TIMEOUT_SECONDS)
-        val setup = if (safeCwd == TerminalRuntime.workspace(normalizedIdentity)) "mkdir -p ${shellQuote(safeCwd)} && " else ""
+        val setup = if (shouldAutoCreateDir(safeCwd, environment, normalizedIdentity)) "mkdir -p ${shellQuote(safeCwd)} && " else ""
         val fullCommand = "${setup}cd ${shellQuote(safeCwd)} && export TERM=dumb NO_COLOR=1 && $trimmed"
         val result = runText(
             identity = normalizedIdentity,
@@ -945,12 +949,35 @@ internal class RootShellTerminalController(
         else -> "user"
     }
 
+    private fun shouldAutoCreateDir(
+        safeCwd: String,
+        environment: TerminalEnvironment,
+        identity: String,
+    ): Boolean = ProjectWorkingDirResolver.shouldAutoCreateDir(
+        safeCwd = safeCwd,
+        environment = environment,
+        identity = identity,
+        userWorkspacePath = TerminalRuntime.userWorkspacePath,
+    )
+
     private fun normalizeCwd(cwd: String?, environment: TerminalEnvironment, identity: String): String {
+        // 无项目时锚点就是既有默认工作区（Android 按身份分叉不变）；
+        // 有项目时省略/相对 cwd 锚定项目目录，显式绝对与 ~/ 保持原义。
         val defaultCwd = if (environment.isLinux) LINUX_DEFAULT_CWD else TerminalRuntime.workspace(identity)
-        val requested = cwd?.trim().orEmpty().ifBlank { defaultCwd }
+        val anchorCwd = if (environment.isLinux) {
+            projectWorkingDir?.linuxCwd?.takeIf { it.isNotBlank() } ?: defaultCwd
+        } else {
+            ProjectWorkingDirResolver.resolveAndroidAnchor(
+                androidCwd = projectWorkingDir?.androidCwd,
+                identity = identity,
+                userWorkspacePath = TerminalRuntime.userWorkspacePath,
+            ) ?: defaultCwd
+        }
+        val requested = cwd?.trim().orEmpty()
         val environmentPath = when {
+            requested.isBlank() -> anchorCwd
             requested == "~" || requested.startsWith("~/") || requested.startsWith("/") -> requested
-            else -> "$defaultCwd/$requested"
+            else -> "$anchorCwd/$requested"
         }
         return if (environment.isLinux) {
             val value = when { environmentPath == "~" -> "/root"; environmentPath.startsWith("~/") -> "/root/${environmentPath.removePrefix("~/")}"; else -> environmentPath }

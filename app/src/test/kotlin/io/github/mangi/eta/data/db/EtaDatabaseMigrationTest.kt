@@ -77,6 +77,7 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_37_38,
                 EtaDatabase.MIGRATION_38_39,
                 EtaDatabase.MIGRATION_39_40,
+                EtaDatabase.MIGRATION_40_41,
             )
             .build()
         } catch (error: Throwable) {
@@ -104,7 +105,7 @@ class EtaDatabaseMigrationTest {
                 database.conversationDao().contextCheckpoint("conv-1")
             }
             assertEquals("", retainedCheckpoint?.cloudUsageJson)
-            assertEquals(40, database.openHelper.readableDatabase.version)
+            assertEquals(41, database.openHelper.readableDatabase.version)
             val todoTableCount = database.openHelper.readableDatabase
                 .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversation_todos'")
                 .use { cursor -> cursor.count }
@@ -116,6 +117,11 @@ class EtaDatabaseMigrationTest {
                 )
                 .use { cursor -> cursor.count }
             assertEquals(2, mindTableCount)
+            val projectTableCount = database.openHelper.readableDatabase
+                .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'")
+                .use { cursor -> cursor.count }
+            assertEquals(1, projectTableCount)
+            assertTrue(conversations.all { it.projectId == null })
             assertTrue(conversations.none { it.hasCompletionMarker })
             val oversizedCheckpoint = runBlocking(Dispatchers.IO) {
                 database.conversationDao().contextCheckpoint("conv-oversized")
@@ -186,6 +192,141 @@ class EtaDatabaseMigrationTest {
         } finally {
             database.close()
             context.deleteDatabase(databaseName)
+        }
+    }
+
+
+    @Test
+    fun migration40To41CreatesProjectsTableAndIsIdempotent() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val databaseName = "migration-40-41-${UUID.randomUUID()}.db"
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(databaseName)
+                .callback(
+                    object : SupportSQLiteOpenHelper.Callback(40) {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            db.execSQL(
+                                "CREATE TABLE conversations (" +
+                                    "id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)"
+                            )
+                            db.execSQL(
+                                "INSERT INTO conversations (id, title) VALUES ('conv-1', '旧对话')"
+                            )
+                        }
+
+                        override fun onUpgrade(
+                            db: SupportSQLiteDatabase,
+                            oldVersion: Int,
+                            newVersion: Int,
+                        ) = Unit
+                    },
+                )
+                .build(),
+        )
+        try {
+            val database = helper.writableDatabase
+            EtaDatabase.MIGRATION_40_41.migrate(database)
+            // 幂等：重复执行不报错、不丢数据。
+            EtaDatabase.MIGRATION_40_41.migrate(database)
+
+            val projectColumns = database.query("PRAGMA table_info(projects)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                buildList { while (cursor.moveToNext()) add(cursor.getString(nameIndex)) }
+            }
+            assertEquals(
+                listOf(
+                    "id", "name", "instructions", "working_dir_kind",
+                    "working_dir_path", "created_at", "updated_at",
+                ),
+                projectColumns,
+            )
+            val indexCount = database.query(
+                "SELECT name FROM sqlite_master WHERE type = 'index' " +
+                    "AND name = 'index_conversations_project_id'",
+            ).use { cursor -> cursor.count }
+            assertEquals(1, indexCount)
+            val legacyProjectId = database.query(
+                "SELECT project_id FROM conversations WHERE id = 'conv-1'",
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                if (cursor.isNull(0)) null else cursor.getString(0)
+            }
+            assertEquals(null, legacyProjectId)
+            // working_dir_kind 默认 'none'。
+            database.execSQL(
+                "INSERT INTO projects (id, name, instructions, created_at, updated_at) " +
+                    "VALUES ('proj-1', '项目', '', 1, 1)",
+            )
+            val kind = database.query(
+                "SELECT working_dir_kind FROM projects WHERE id = 'proj-1'",
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                cursor.getString(0)
+            }
+            assertEquals("none", kind)
+        } finally {
+            helper.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun projectDaoBindsMovesAndDetachesConversations() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val database = Room.inMemoryDatabaseBuilder(context, EtaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            runBlocking(Dispatchers.IO) {
+                val projectDao = database.projectDao()
+                val conversationDao = database.conversationDao()
+                projectDao.upsert(
+                    ProjectEntity(
+                        id = "proj-1",
+                        name = "项目一",
+                        instructions = "指令",
+                        workingDirKind = "workspace",
+                        workingDirPath = "eta-demo",
+                        createdAt = 1L,
+                        updatedAt = 1L,
+                    ),
+                )
+                conversationDao.insertConversations(
+                    listOf(
+                        ConversationEntity(
+                            id = "conv-1", title = "一", thinkingEnabled = false,
+                            createdAt = 1L, updatedAt = 1L,
+                        ),
+                        ConversationEntity(
+                            id = "conv-2", title = "二", thinkingEnabled = false,
+                            createdAt = 2L, updatedAt = 2L,
+                        ),
+                    ),
+                )
+                // 空列表守卫：不生成 IN ()，也不改变归属。
+                conversationDao.updateConversationProjects(emptyList(), "proj-1")
+                assertEquals(null, conversationDao.conversationProjectId("conv-1"))
+
+                conversationDao.updateConversationProjects(listOf("conv-1", "conv-2"), "proj-1")
+                assertEquals("proj-1", conversationDao.conversationProjectId("conv-1"))
+                assertEquals(
+                    "proj-1",
+                    conversationDao.conversationMetadata("conv-2")?.projectId,
+                )
+                assertTrue(conversationDao.conversations().all { it.projectId == "proj-1" })
+
+                conversationDao.updateConversationProjects(listOf("conv-2"), null)
+                assertEquals(null, conversationDao.conversationProjectId("conv-2"))
+
+                // 删除项目仅解绑，对话保留。
+                projectDao.deleteAndDetach("proj-1")
+                assertEquals(null, projectDao.projectById("proj-1"))
+                assertEquals(null, conversationDao.conversationProjectId("conv-1"))
+                assertEquals(2, conversationDao.conversationCount())
+            }
+        } finally {
+            database.close()
         }
     }
 
@@ -421,10 +562,11 @@ class EtaDatabaseMigrationTest {
                     EtaDatabase.MIGRATION_32_33, EtaDatabase.MIGRATION_33_34,
                     EtaDatabase.MIGRATION_34_35, EtaDatabase.MIGRATION_35_36,
                     EtaDatabase.MIGRATION_36_37, EtaDatabase.MIGRATION_37_38,
-                    EtaDatabase.MIGRATION_38_39, EtaDatabase.MIGRATION_39_40)
+                    EtaDatabase.MIGRATION_38_39, EtaDatabase.MIGRATION_39_40,
+                    EtaDatabase.MIGRATION_40_41)
                 .build()
             try {
-                assertEquals(40, database.openHelper.writableDatabase.version)
+                assertEquals(41, database.openHelper.writableDatabase.version)
                 runBlocking(Dispatchers.IO) {
                     val result = database.runtimeRunDao().runtimeResults().single()
                     val archive = database.runtimeRunDao().archivedRunHeaders().single()

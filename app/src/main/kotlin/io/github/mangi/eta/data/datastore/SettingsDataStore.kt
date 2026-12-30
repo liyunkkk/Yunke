@@ -81,6 +81,7 @@ internal object SettingsDataStore {
     private val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
     private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
     private val FILE_LOGGING_ENABLED = booleanPreferencesKey("file_logging_enabled")
+    private val OVERLAY_DOCK_ENABLED = booleanPreferencesKey("overlay_dock_enabled")
     private val LINUX_DISTRIBUTION = stringPreferencesKey("linux_distribution")
     private val APPEARANCE_UI_STYLE = stringPreferencesKey("appearance_ui_style")
     private val APPEARANCE_PROGRESSIVE_BLUR_ENABLED =
@@ -213,6 +214,7 @@ internal object SettingsDataStore {
             prefs[MEMORY_ENABLED] = updated.memoryEnabled
             prefs[STARTUP_CONVERSATION_MODE] = updated.startupConversationMode.persistedValue
             prefs[FILE_LOGGING_ENABLED] = updated.fileLoggingEnabled
+            prefs[OVERLAY_DOCK_ENABLED] = updated.overlayDockEnabled
             // Unrelated settings edits must not downgrade an unknown/future choice.
             if (updated.errorReconnectPolicy != current.errorReconnectPolicy) {
                 prefs[ERROR_RECONNECT_POLICY] = updated.errorReconnectPolicy.persistedValue
@@ -260,6 +262,16 @@ internal object SettingsDataStore {
 
     suspend fun setFileLoggingEnabled(enabled: Boolean) {
         updateSettings { it.copy(fileLoggingEnabled = enabled) }
+    }
+
+    /** 浮窗胶囊三态开关（默认开）；宿主层 collect 此 Flow 决定是否启用拖拽/磁吸/贴边半隐。 */
+    fun overlayDockEnabledFlow(): Flow<Boolean> =
+        settingsFlow().map { it.overlayDockEnabled }.distinctUntilChanged()
+
+    suspend fun overlayDockEnabled(): Boolean = overlayDockEnabledFlow().first()
+
+    suspend fun setOverlayDockEnabled(enabled: Boolean) {
+        updateSettings { it.copy(overlayDockEnabled = enabled) }
     }
 
     fun errorReconnectPolicyFlow(): Flow<ErrorReconnectPolicy> =
@@ -370,6 +382,7 @@ internal object SettingsDataStore {
             memoryEnabled = settings.memoryEnabled,
             startupConversationMode = settings.startupConversationMode.persistedValue,
             fileLoggingEnabled = settings.fileLoggingEnabled,
+            overlayDockEnabled = settings.overlayDockEnabled,
             errorReconnectPolicy = prefs[ERROR_RECONNECT_POLICY],
             errorReconnectPolicyVersion = prefs[ERROR_RECONNECT_POLICY_VERSION],
             conversationTitleSettingsJson = prefs[CONVERSATION_TITLE_SETTINGS],
@@ -412,6 +425,8 @@ internal object SettingsDataStore {
                     StartupConversationMode.fromPersistedValue(value).persistedValue
             }
             prefs[FILE_LOGGING_ENABLED] = snapshot.fileLoggingEnabled
+            // 旧备份无此字段时保留现值，不把用户当前选择重置为默认开。
+            snapshot.overlayDockEnabled?.let { prefs[OVERLAY_DOCK_ENABLED] = it }
             prefs[ERROR_RECONNECT_POLICY] =
                 ErrorReconnectPolicy.fromStoredSettings(
                     snapshot.errorReconnectPolicy, snapshot.errorReconnectPolicyVersion,
@@ -718,6 +733,7 @@ internal object SettingsDataStore {
             this[STARTUP_CONVERSATION_MODE],
         ),
         fileLoggingEnabled = this[FILE_LOGGING_ENABLED] ?: true,
+        overlayDockEnabled = this[OVERLAY_DOCK_ENABLED] ?: true,
         errorReconnectPolicy = ErrorReconnectPolicy.fromStoredSettings(
             this[ERROR_RECONNECT_POLICY], this[ERROR_RECONNECT_POLICY_VERSION],
         ),
@@ -781,6 +797,8 @@ internal data class EtaSettingsBackup(
     // Absent in an older backup means preserve the current startup choice.
     val startupConversationMode: String? = null,
     val fileLoggingEnabled: Boolean = true,
+    // Absent in an older backup means preserve the current overlay dock choice.
+    val overlayDockEnabled: Boolean? = null,
     val linuxDistribution: String? = null,
     val linuxBackends: Map<String, String> = emptyMap(),
     val selectedModelByProvider: Map<String, String> = emptyMap(),

@@ -230,6 +230,8 @@ internal fun AgentChatInputBar(
     gptSpeedMode: GptSpeedMode = GptSpeedMode.NORMAL,
     /** 长按速度图标时派发给 owner 的循环切换事件。 */
     onCycleGptSpeedMode: () -> Unit = {},
+    /** 占位文案覆写（如项目内提问）；streaming 提示优先于覆写。 */
+    placeholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     // Commit count only: no snapshot writes, no callbacks retained, no CPU-time claim.
@@ -663,7 +665,11 @@ internal fun AgentChatInputBar(
                         ) {
                             if (textFieldState.text.isBlank()) {
                                 Text(
-                                    text = if (isStreaming) stringResource(R.string.chat_eta_working) else stringResource(R.string.chat_input_hint),
+                                    text = if (isStreaming) {
+                                        stringResource(R.string.chat_eta_working)
+                                    } else {
+                                        placeholderOverride ?: stringResource(R.string.chat_input_hint)
+                                    },
                                     style = MiuixTheme.textStyles.body1,
                                     color = overlayHintColor,
                                     maxLines = 1,

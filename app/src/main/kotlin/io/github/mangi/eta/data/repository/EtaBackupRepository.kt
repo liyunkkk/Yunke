@@ -28,6 +28,7 @@ import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.McpServerEntity
+import io.github.mangi.eta.data.db.ProjectEntity
 import io.github.mangi.eta.data.db.ProviderEntity
 import io.github.mangi.eta.data.db.ProviderModelEntity
 import io.github.mangi.eta.data.db.ProviderWithModelsSeed
@@ -78,6 +79,11 @@ internal data class EtaBackupDocument(
      */
     val mindPulseWatermarks: List<io.github.mangi.eta.data.db.MindPulseWatermarkEntity>? = null,
     val mindTombstones: List<io.github.mangi.eta.data.db.MindTombstoneEntity>? = null,
+    /**
+     * 项目分组；null = 旧备份无此字段，导入时保留现有项目（会话 projectId 按现有项目归一化）；
+     * 非 null（含空列表）为全量替换。不升 SCHEMA_VERSION：旧版靠 ignoreUnknownKeys 忽略。
+     */
+    val projects: List<ProjectEntity>? = null,
     val assistants: AssistantBackupSnapshot? = null,
     val assistantAvatars: Map<String, String> = emptyMap(),
     val skillRegistry: List<SkillRegistryEntity> = emptyList(),
@@ -138,6 +144,7 @@ internal data class EtaBackupSummary(
     val skillCount: Int = 0,
     val attachmentCount: Int = 0,
     val includedLinuxEnvironment: Boolean = false,
+    val projectCount: Int = 0,
 )
 
 internal data class EtaBackupExportOptions(
@@ -148,6 +155,7 @@ internal class EtaBackupException(message: String, cause: Throwable? = null) :
     IllegalArgumentException(message, cause)
 
 internal object EtaBackupRepository {
+    private const val MAX_BACKUP_PROJECTS = 1_000
     private val operationMutex = Mutex()
     private val json = Json {
         ignoreUnknownKeys = true
@@ -279,7 +287,10 @@ internal object EtaBackupRepository {
                             mapOf(manifestName(archive.readText()) to archive)
                         }
                         val document = files[EtaBackupDocument.MANIFEST_NAME]?.let {
-                            attachExternalMessages(decodeDocument(it.readText()).also(::validate), files.filterKeys(::isConversationPayload).values)
+                            normalizeRestoredProjectIds(
+                                appContext,
+                                attachExternalMessages(decodeDocument(it.readText()).also(::validate), files.filterKeys(::isConversationPayload).values),
+                            )
                         }
                         val conversation = files[EtaConversationExport.MANIFEST_NAME]?.let {
                             decodeConversation(it.readText())
@@ -305,7 +316,10 @@ internal object EtaBackupRepository {
                                         plan.files.forEach { (target, source) -> journal.replace(target, source) }
                                         val imported = plan.document
                                         EtaDatabase.get(appContext).conversationDao().importAsNewConversation(
-                                            imported.conversation, imported.messages, imported.contextCheckpoint,
+                                            // 单会话归档不携带项目定义，导入后不归属任何项目。
+                                            imported.conversation.copy(projectId = null),
+                                            imported.messages,
+                                            imported.contextCheckpoint,
                                         )
                                     }
                                 } catch (failure: Throwable) {
@@ -528,6 +542,33 @@ internal object EtaBackupRepository {
     private fun isConversationPayload(name: String): Boolean =
         name.startsWith("conversations/") && name.endsWith(".json") && name.count { it == '/' } == 1
 
+    /**
+     * 悬空 projectId 归一化一处收口：恢复前把指向不存在项目的会话解绑为独立对话。
+     * projects 非 null 时以备份内项目为准（恢复时全量替换）；null（旧备份）以现有项目为准
+     * （保留不清）。import 解码后统一处理，restoreMetadata 与 rewriteRestoredPaths 的二次
+     * 写入共用同一份已归一化 document，悬空引用不会被写回。
+     */
+    private suspend fun normalizeRestoredProjectIds(
+        context: Context,
+        document: EtaBackupDocument,
+    ): EtaBackupDocument {
+        if (document.conversations.none { it.projectId != null }) return document
+        val validProjectIds = document.projects?.mapTo(mutableSetOf()) { it.id }
+            ?: EtaDatabase.get(context).projectDao().projects().mapTo(mutableSetOf()) { it.id }
+        if (document.conversations.all { it.projectId == null || it.projectId in validProjectIds }) {
+            return document
+        }
+        return document.copy(
+            conversations = document.conversations.map { conversation ->
+                if (conversation.projectId != null && conversation.projectId !in validProjectIds) {
+                    conversation.copy(projectId = null)
+                } else {
+                    conversation
+                }
+            },
+        )
+    }
+
     private fun attachExternalMessages(document: EtaBackupDocument, payloads: Collection<File>): EtaBackupDocument {
         if (!document.messagesExternal) return document
         val messages = mutableListOf<io.github.mangi.eta.data.db.ConversationMessageEntity>()
@@ -572,6 +613,7 @@ internal object EtaBackupRepository {
             assistantMindVolumes = MindVaultRepository.exportAll(),
             mindPulseWatermarks = database.mindPulseDao().allWatermarks(),
             mindTombstones = database.mindPulseDao().allTombstones(),
+            projects = database.projectDao().projects(),
             assistants = if (AssistantRepository.isReady()) AssistantRepository.exportSnapshot() else null,
             assistantAvatars = if (AssistantRepository.isReady()) encodeFiles(AssistantRepository.exportAvatars()) else emptyMap(),
             skillRegistry = database.skillDao().registryEntries(),
@@ -637,6 +679,11 @@ internal object EtaBackupRepository {
                 state = document.conversationState,
             )
             database.conversationDao().replaceFolders(document.folders)
+            // projects 非 null 全量替换；null（旧备份）保留现有项目不清。
+            document.projects?.let { projects ->
+                database.projectDao().deleteAll()
+                if (projects.isNotEmpty()) database.projectDao().insertAll(projects)
+            }
             if (document.schemaVersion >= 2) {
                 database.mcpServerDao().replaceAll(document.mcpServers)
                 database.skillDao().replaceRegistry(document.skillRegistry)
@@ -817,6 +864,17 @@ internal object EtaBackupRepository {
             }
         }
         BackupSubAgentConfig.validateExternalPreferences(document.agentPreferences, ConversationSubAgentPreferences())
+        document.projects?.let { projects ->
+            require(projects.size <= MAX_BACKUP_PROJECTS) { "备份中的项目数量超过限制" }
+            val projectIds = projects.map { it.id }
+            require(projectIds.size == projectIds.toSet().size && projectIds.none(String::isBlank)) {
+                "备份中的项目存在重复或无效 ID"
+            }
+            require(projects.all { it.name.isNotBlank() }) { "备份中的项目名称为空" }
+            require(projects.all { it.instructions.length <= ProjectRepository.MAX_INSTRUCTIONS_LENGTH }) {
+                "备份中的项目指令超过限制"
+            }
+        }
         val mcpIds = document.mcpServers.map { it.id }
         if (mcpIds.size != mcpIds.toSet().size || mcpIds.any(String::isBlank)) {
             throw EtaBackupException("备份中的 MCP 服务器存在重复或无效 ID")
@@ -834,6 +892,7 @@ internal object EtaBackupRepository {
         skillCount = skillFiles.keys.map { it.substringBefore('/') }.filter { it.isNotBlank() }.toSet().size,
         attachmentCount = attachmentCount + importedFileCount,
         includedLinuxEnvironment = includeLinuxEnvironment,
+        projectCount = projects?.size ?: 0,
     )
 
     private fun EtaConversationExport.toConversationSummary(): EtaBackupSummary = EtaBackupSummary(

@@ -35,6 +35,8 @@ internal fun AgentHomeScreen(
     isDrawerOpen: Boolean = false,
     scrollToMessageId: String? = null,
     onScrollToMessageConsumed: () -> Unit = {},
+    emptyContent: (@Composable (Modifier) -> Unit)? = null,
+    inputPlaceholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val voiceController = rememberChatVoiceController(conversationKey) { text ->
@@ -107,6 +109,8 @@ internal fun AgentHomeScreen(
             isDrawerOpen = isDrawerOpen,
             scrollToMessageId = scrollToMessageId,
             onScrollToMessageConsumed = onScrollToMessageConsumed,
+            emptyContent = emptyContent,
+            inputPlaceholderOverride = inputPlaceholderOverride,
             modifier = modifier,
         )
     }

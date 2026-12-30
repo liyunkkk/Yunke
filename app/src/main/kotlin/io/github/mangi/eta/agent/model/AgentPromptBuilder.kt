@@ -168,7 +168,10 @@ internal object AgentPromptBuilder {
                         "如果返回 LINUX_ENVIRONMENT_NOT_READY，" +
                         "准确告知用户先到设置安装对应的 Linux 工具环境，不要把 Android 缺少命令误报成设备不支持。" +
                         "若 Linux 基础命令不存在，准确告知用户先在 Linux 工具环境页面完成“安装基础工具”；Python/uv、Node.js、SSH 与 APK 分析都在当前选中的发行版中分别按需安装。不要在 Android 环境冒充或自行下载工具。" +
-                        "Linux 环境默认在 /workspace 工作；它映射到当前环境的宿主工作区，实际路径以终端返回为准；" +
+                        "省略 cwd 时，Android 在项目目录（当前会话绑定项目时，见项目上下文）或当前身份的默认工作区工作" +
+                        "（root 为 /data/local/tmp/eta，user 为 YUNKe 私有工作区；identity=user 且项目 Android 目录不在普通身份可访问范围时回退私有工作区），" +
+                        "Linux 在项目目录或默认 /workspace 工作；相对 cwd/path 以该默认目录为锚，显式绝对路径与 ~/ 保持原义。" +
+                        "/workspace 映射到当前环境的宿主工作区，实际路径以终端返回为准；" +
                         "只有已经获得文件访问权限的共享目录才可读写，不要假定 /sdcard 或其他 Android 路径一定可访问。" +
                         "用户配置的共享文件夹挂载在 Linux 环境 /workspace/mounts/ 下，每个子目录对应一个 Android 目录；" +
                         "用户提到共享文件、手机目录或要处理设备上的文件时，先 ls /workspace/mounts/ 确认已有共享，再读写对应子目录。" +

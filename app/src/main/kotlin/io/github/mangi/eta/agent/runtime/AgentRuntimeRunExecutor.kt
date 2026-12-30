@@ -19,6 +19,7 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
+import io.github.mangi.eta.agent.project.ProjectRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
@@ -149,6 +150,20 @@ internal class AgentRuntimeRunExecutor(
                 ?.let { AgentExternalArchivePayload.from(it.payload)?.adapterPayload }
                 ?.let(ScheduledTaskRunContext::fromAdapterPayload)
             val conversationId = uiPayload?.conversationId?.takeIf { it.isNotBlank() }
+            // 项目上下文只按真实 conversationId 解析：无 conversationId（定时/语音等）
+            // 不注入；解析失败 fail-open 按无项目继续。子代理隔离工作区走显式 cwd，
+            // 项目 guidance 不下发给子代理。
+            val projectContext = conversationId?.let { id ->
+                runBlocking {
+                    runCatching { ProjectRunContext.resolve(appContext, id) }
+                        .getOrElse { throwable ->
+                            AndroidAgentLogger.warnThrottled("agent_project_context_failed") {
+                                "Agent project context unavailable: type=${throwable.safeLogType()}"
+                            }
+                            null
+                        }
+                }
+            }
             val mcpSnapshot = if (scheduledRunContext?.capabilities?.mcpTools == false) {
                 McpRunSnapshot.EMPTY
             } else {
@@ -224,6 +239,7 @@ internal class AgentRuntimeRunExecutor(
                 runAvailableSkillIds = skillContext.installedSkills.mapTo(mutableSetOf()) { it.id },
                 runSkillEntries = skillContext.installedSkills, memoryAssistantId = assistant.id,
                 runSkillsRoot = runSkillsRoot, pendingSkillConflict = pendingSkillConflict,
+                projectWorkingDir = projectContext?.workingDir,
             )
             localTools = executor
             unownedSkillRoot = null
@@ -527,7 +543,10 @@ internal class AgentRuntimeRunExecutor(
                 onHistorySnapshot = session::publishHistorySnapshot,
                 interactiveModeEnabled = interactiveModeEnabled,
                 scheduledTaskTools = scheduledRunContext == null,
-                extraSystemContext = scheduledRunContext?.buildSystemGuidance().orEmpty(),
+                extraSystemContext = listOfNotNull(
+                    projectContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                    scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                ).joinToString("\n\n"),
                 toolFilter = scheduledToolFilter,
                 onEvent = { event ->
                     timing.accept(event)

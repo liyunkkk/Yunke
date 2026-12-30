@@ -49,6 +49,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.neverEqualPolicy
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import io.github.mangi.eta.agent.voice.ui.filterAssistantTextContextMenuComponents
+import io.github.mangi.eta.agent.voice.ui.rememberAssistantTextContextMenuToolbarProvider
+import io.github.mangi.eta.agent.voice.ui.rememberCalmDisplayMessages
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -387,9 +395,20 @@ internal fun EtaVoicePanel(
         }
     }
 
+    // 上游14划词工具栏：浮窗自有文本选择菜单（复制/全选），退出时取消。
+    val textMenuProvider = rememberAssistantTextContextMenuToolbarProvider()
+    var rootCoordinates by remember {
+        mutableStateOf<LayoutCoordinates?>(null, policy = neverEqualPolicy())
+    }
+    LaunchedEffect(exitRequested) {
+        if (exitRequested) textMenuProvider.cancel()
+    }
+    CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides textMenuProvider) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .filterAssistantTextContextMenuComponents()
+            .onGloballyPositioned { rootCoordinates = it }
             .graphicsLayer { alpha = exitAlpha }
             // 仅保留极轻中性暗角，无任何紫蓝底雾，完整透出下层模糊桌面色彩。
             .drawBehind {
@@ -422,7 +441,7 @@ internal fun EtaVoicePanel(
                 .fillMaxSize()
                 .graphicsLayer {
                     alpha = entryProgress.value
-                    translationY = (1f - entryProgress.value) * with(density) { 32.dp.toPx() }
+                    translationY = (1f - entryProgress.value) * with(density) { 18.dp.toPx() }
                 },
         ) {
             val imeBottom = WindowInsets.ime.getBottom(density)
@@ -513,6 +532,11 @@ internal fun EtaVoicePanel(
                 onSubmitQuestionAnswer = onSubmitQuestionAnswer,
             )
         }
+        textMenuProvider.Overlay(
+            anchorCoordinates = { rootCoordinates },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
     }
 }
 
@@ -599,7 +623,7 @@ private fun BoxScope.AssistantPanel(
     }
     val animatedHeightPx by animateFloatAsState(
         targetValue = targetHeightPx,
-        animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
+        animationSpec = folmeSpring(damping = 1.0f, response = 0.38f),
         label = "assistant_content_height",
     )
     val sheetBackgroundAlpha = animateFloatAsState(
@@ -712,21 +736,28 @@ private fun BoxScope.AssistantPanel(
     val bottomInset = with(density) { bottomInsetPx.toDp() }
     val messageRevealOffsetPx = with(density) { 12.dp.toPx() }
     val darkSheet = isLiquidGlassDark()
-    val sheetCornerDp = 30.dp
-    val sheetShape = RoundedCornerShape(topStart = sheetCornerDp, topEnd = sheetCornerDp)
+    // 上游14新版形态：悬空回复卡片（四角28dp）+ 底部独立输入胶囊，
+    // 卡片与胶囊之间留缝透出下层 App；语音态容器不变。
+    val cardCornerDp = 28.dp
+    val cardShape = RoundedCornerShape(cardCornerDp)
     Column(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
-            .offset(y = with(density) { sheetTranslationPx.toDp() })
-            .clip(sheetShape)
-            // 吸收 sheet 内的空白点击，避免穿透到 scrim 触发 onClose 关掉浮窗。
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
-            .drawBehind {
+            .padding(horizontal = 12.dp)
+            .offset(y = with(density) { sheetTranslationPx.toDp() }),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                // 吸收卡片内的空白点击，避免穿透到 scrim 触发 onClose 关掉浮窗。
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .drawBehind {
                 val bgAlpha = sheetBackgroundAlpha.value
                 if (bgAlpha <= 0.001f) return@drawBehind
                 val glassBrush = Brush.verticalGradient(
@@ -752,8 +783,8 @@ private fun BoxScope.AssistantPanel(
                     size = Size(size.width, specHeight),
                 )
 
-                // 顶部圆弧纯白折射亮边（延伸底边至画布外，只呈现自然连续的顶部圆角亮边）
-                val cornerPx = sheetCornerDp.toPx()
+                // 四角折射亮边（悬空卡片全圆角）
+                val cornerPx = cardCornerDp.toPx()
                 val strokePx = 1.2.dp.toPx()
                 val rimBrush = Brush.verticalGradient(
                     0.0f to colors.borderHighlight.copy(alpha = colors.borderHighlight.alpha * bgAlpha),
@@ -765,17 +796,17 @@ private fun BoxScope.AssistantPanel(
                 drawRoundRect(
                     brush = rimBrush,
                     topLeft = Offset(strokePx / 2f, strokePx / 2f),
-                    size = Size(size.width - strokePx, size.height + cornerPx),
+                    size = Size(size.width - strokePx, size.height - strokePx),
                     cornerRadius = CornerRadius(cornerPx, cornerPx),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
                 )
-            },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(with(density) { visibleSheetHeightPx.toDp() }),
+                },
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { visibleSheetHeightPx.toDp() }),
+            ) {
             DragHandle(
                 colors = colors,
                 modifier = Modifier.pointerInput(baseContentHeightPx, maxContentHeightPx) {
@@ -800,9 +831,13 @@ private fun BoxScope.AssistantPanel(
             ) {
                 if (hasMessages) {
                     AgentConversationMessages(
-                        // 编辑某条消息时只显示到它为止，与本体 AgentChatBody 同一口径。
+                        // 编辑某条消息时只显示到它为止，与本体 AgentChatBody 同一口径；
+                        // 流式文本先过上游14 CalmStream 分拍提交，避免逐字抖动长高。
                         visibleMessages = AgentConversationRevisionReducer.visibleMessagesForEdit(
-                            state.messages,
+                            rememberCalmDisplayMessages(
+                                messages = state.messages,
+                                isStreaming = state.phase == EtaVoicePhase.PROCESSING,
+                            ),
                             state.messageEdit?.targetMessageId,
                         ),
                         scrollState = listState,
@@ -939,7 +974,9 @@ private fun BoxScope.AssistantPanel(
                     }
                 }
             }
+            }
         }
+        if (hasMessages) Spacer(Modifier.height(10.dp))
         AnimatedVisibility(
             visible = state.isHistoryMenuVisible,
             enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
@@ -955,7 +992,7 @@ private fun BoxScope.AssistantPanel(
                 onDeleteConversation = onDeleteConversation,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
             )
         }
         EtaAssistantSuggestions(
@@ -1001,8 +1038,8 @@ private fun BoxScope.AssistantPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = 4.dp,
+                    end = 4.dp,
                     top = 8.dp,
                     bottom = bottomInset + 10.dp,
                 ),

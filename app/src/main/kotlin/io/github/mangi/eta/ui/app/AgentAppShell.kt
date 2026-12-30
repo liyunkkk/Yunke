@@ -136,6 +136,17 @@ internal fun AgentAppShell(
     onCreateFolder: (String) -> Unit = {},
     onRenameFolder: (String, String) -> Unit = { _, _ -> },
     onDeleteFolder: (String) -> Unit = {},
+    onCreateProject: () -> Unit = {},
+    onProjectNewConversation: (String) -> Unit = {},
+    onProjectEdit: (String) -> Unit = {},
+    onProjectDelete: (String) -> Unit = {},
+    onOpenProjectWorkspaceFiles: () -> Unit = {},
+    onOpenProjectTerminal: () -> Unit = {},
+    onMoveConversationToProject: (ConversationSummaryUi) -> Unit = {},
+    onRemoveConversationFromProject: (ConversationSummaryUi) -> Unit = {},
+    /** 顶栏新建对话保持当前项目上下文；null 时走普通新建。 */
+    onHomeNewConversationInContext: (() -> Unit)? = null,
+    onEditCurrentProject: (() -> Unit)? = null,
     selectedAssistantId: String = "",
     onSelectAssistant: (String) -> Unit = {},
     onEditAssistant: (String) -> Unit = {},
@@ -246,7 +257,8 @@ internal fun AgentAppShell(
                                     }
                                 }
                                 HomeTopBarActionButtons(
-                                    onNewConversation = onNewConversation,
+                                    onNewConversation = onHomeNewConversationInContext
+                                        ?: onNewConversation,
                                     onOpenWorkbench = onOpenWorkbench,
                                     isCoui = true,
                                     couiDark = couiDark,
@@ -319,7 +331,8 @@ internal fun AgentAppShell(
                                 color = if (isHomeRoute) Color.Transparent else topBarColor,
                                 onBack = onBack,
                                 onOpenConversationPane = onOpenConversationPane,
-                                onNewConversation = onNewConversation,
+                                onNewConversation = onHomeNewConversationInContext
+                                    ?: onNewConversation,
                                 onOpenWorkbench = onOpenWorkbench,
                                 onOpenTerminal = onOpenTerminal,
                                 onOpenBrowser = onOpenBrowser,
@@ -384,6 +397,14 @@ internal fun AgentAppShell(
                 onCreateFolder = onCreateFolder,
                 onRenameFolder = onRenameFolder,
                 onDeleteFolder = onDeleteFolder,
+                onCreateProject = onCreateProject,
+                onProjectNewConversation = onProjectNewConversation,
+                onProjectEdit = onProjectEdit,
+                onProjectDelete = onProjectDelete,
+                onOpenProjectWorkspaceFiles = onOpenProjectWorkspaceFiles,
+                onOpenProjectTerminal = onOpenProjectTerminal,
+                onMoveConversationToProject = onMoveConversationToProject,
+                onRemoveConversationFromProject = onRemoveConversationFromProject,
                 selectedAssistantId = selectedAssistantId,
                 onSelectAssistant = onSelectAssistant,
                 onEditAssistant = onEditAssistant,

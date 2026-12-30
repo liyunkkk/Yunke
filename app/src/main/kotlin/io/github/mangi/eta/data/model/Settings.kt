@@ -28,6 +28,8 @@ data class Settings(
     val memoryEnabled: Boolean = true,
     val startupConversationMode: StartupConversationMode = StartupConversationMode.RESUME_LAST,
     val fileLoggingEnabled: Boolean = true,
+    /** 浮窗胶囊三态（拖拽/磁吸/贴边半隐）；关闭后退回顶部固定胶囊。 */
+    val overlayDockEnabled: Boolean = true,
     val appearance: AppearanceSettings = AppearanceSettings(),
     val errorReconnectPolicy: ErrorReconnectPolicy = ErrorReconnectPolicy.DEFAULT,
 )
