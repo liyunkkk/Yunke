@@ -111,8 +111,8 @@ internal object ProjectWorkingDirResolver {
     }
 
     /**
-     * 是否可为该 cwd 自动建目录：只覆盖工作区树（Linux /workspace/**、Android 私有
-     * 工作区、root 身份的 /data/local/tmp/eta/**）。ANDROID 项目目录（如共享存储下
+     * 是否可为该 cwd 自动建目录：只覆盖工作区树（Linux /workspace 子树、Android 私有
+     * 工作区、root 身份的 /data/local/tmp/eta 子树）。ANDROID 项目目录（如共享存储下
      * 的用户目录）不自动创建，缺失时让 cd 如实失败。
      */
     fun shouldAutoCreateDir(
