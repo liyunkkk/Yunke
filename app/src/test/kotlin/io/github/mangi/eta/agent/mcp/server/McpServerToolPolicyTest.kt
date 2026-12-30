@@ -21,6 +21,8 @@ class McpServerToolPolicyTest {
         // app_functions 按上游策略完全不对外（execute 也不开放）；其余为 YuNke 自有工具
         val excluded = setOf(
             "app_functions", "ask_user", "todowrite", "text_to_speech",
+            // present_files 是本地交付卡片，不对外。
+            "present_files",
             "memory_get", "memory_write",
             // Mind 记忆卷不外露，与 app_functions 同待遇完全排除。
             "mind_read", "mind_update", "mind_write_brief", "mind_forget",
