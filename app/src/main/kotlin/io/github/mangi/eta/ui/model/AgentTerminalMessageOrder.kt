@@ -128,12 +128,15 @@ private fun List<AgentChatMessageUi>.knownTerminalRunIds(): Set<String> = buildS
 private fun SystemNoticeCode.isTerminal(): Boolean = this != SystemNoticeCode.ModelRetry
 
 private fun AgentChatMessageUi.isRunBody(): Boolean =
-    this is AgentMessageUi || this is ThinkingMessageUi || this is ToolActivityMessageUi
+    this is AgentMessageUi || this is ThinkingMessageUi || this is ToolActivityMessageUi ||
+        (this is SystemNoticeMessageUi && code == SystemNoticeCode.ModelRetry)
 
 private fun AgentChatMessageUi.ownerAmong(owners: Set<String>): String? = when (this) {
     is AgentMessageUi -> id.assistantOwnerAmong(owners)
     is SystemNoticeMessageUi -> when {
-        !code.isTerminal() -> null
+        // ModelRetry is a work-process step of its run, not a terminal notice:
+        // resolve its owner so it moves with the run body before the terminal.
+        !code.isTerminal() -> id.assistantOwnerAmong(owners)
         id.startsWith("interrupted-") -> id.removePrefix("interrupted-").takeIf { it in owners }
         id.startsWith("virtual-completed-") -> id.removePrefix("virtual-completed-").takeIf { it in owners }
         else -> id.assistantOwnerAmong(owners)

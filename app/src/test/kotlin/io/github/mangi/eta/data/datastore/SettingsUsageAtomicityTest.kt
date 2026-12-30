@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import io.github.mangi.eta.data.model.ErrorReconnectPolicy
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.repository.applyModelUsageDelta
 import io.github.mangi.eta.data.repository.decodeModelUsageSnapshot
 import java.io.File
@@ -26,6 +27,8 @@ class SettingsUsageAtomicityTest {
     @get:Rule val temporary = TemporaryFolder()
     private fun richBackup(input: Long, model: String) = EtaSettingsBackup(
         selectedProviderId = "provider", selectedModelId = model, memoryEnabled = false,
+        // backupSnapshot() always exports the effective startup mode explicitly.
+        startupConversationMode = StartupConversationMode.RESUME_LAST.persistedValue,
         fileLoggingEnabled = true, linuxDistribution = "ubuntu", linuxBackends = mapOf("ubuntu" to "proot"),
         selectedModelByProvider = mapOf("provider" to model),
         errorReconnectPolicy = ErrorReconnectPolicy.CONTINUOUS.persistedValue,
