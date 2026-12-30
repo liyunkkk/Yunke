@@ -29,6 +29,9 @@ class SettingsUsageAtomicityTest {
         selectedProviderId = "provider", selectedModelId = model, memoryEnabled = false,
         // backupSnapshot() always exports the effective startup mode explicitly.
         startupConversationMode = StartupConversationMode.RESUME_LAST.persistedValue,
+        // backupSnapshot() always exports the effective overlay dock flag explicitly;
+        // a null here means "old backup, keep current" and would not round-trip.
+        overlayDockEnabled = false,
         fileLoggingEnabled = true, linuxDistribution = "ubuntu", linuxBackends = mapOf("ubuntu" to "proot"),
         selectedModelByProvider = mapOf("provider" to model),
         errorReconnectPolicy = ErrorReconnectPolicy.CONTINUOUS.persistedValue,
